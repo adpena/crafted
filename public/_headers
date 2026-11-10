@@ -3,3 +3,7 @@
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 /portfolio/lost-decade-2024-tables.html
   Cache-Control: public, max-age=0, must-revalidate, no-transform
+
+# Hidden legacy resume remains reachable, but is not promoted for indexing.
+/resumes/Alejandro_Pena_Software_Resume.pdf
+  X-Robots-Tag: noindex

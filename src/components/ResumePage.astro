@@ -1,0 +1,41 @@
+---
+import Base from "../layouts/Base.astro";
+import profile from "../data/resumes/profile.json";
+interface Props { focus: "research" | "software"; }
+const { focus } = Astro.props;
+if (focus === "software") Astro.response.headers.set("X-Robots-Tag", "noindex");
+const version = profile.versions[focus];
+const links = "links" in version ? version.links : profile.links;
+const updated = new Date(`${profile.updated}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+---
+<Base title={version.title} description={version.summary}>
+  <main id="main-content" class="page resume-page">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/about">About</a> / Resume</nav>
+    <h1 class="page-title">{version.title}</h1>
+    <p class="resume-contact">{profile.name} · {profile.location} · <a href={profile.phoneHref}>{profile.phone}</a> · <a href={`mailto:${profile.email}`}>{profile.email}</a></p>
+    <p class="resume-links">{links.map((link, index) => <>{index > 0 && " · "}<a href={link.href}>{link.label}</a></>)}</p>
+    <nav class="resume-actions" aria-label="Resume options">
+      <a href={`/resumes/${version.pdfFilename}`}>View PDF</a>
+      <a class="btn" href={`/resumes/${version.pdfFilename}`} download>Download PDF</a>
+      {focus === "software" && <a href="/resume">Resume</a>}
+    </nav>
+    <div class="prose">
+      <p>{version.summary}</p>
+      <h2>Skills</h2><p>{version.skills}</p>
+      <h2>Experience</h2>
+      {profile.experience.map((job) => (
+        <section class="resume-job">
+          <h3>{job.role}</h3>
+          <p class="resume-job-meta">{job.organization}<br />{job.dates}</p>
+          <ul>{job[focus].map((point) => <li>{point}</li>)}</ul>
+        </section>
+      ))}
+      {version.projects.length > 0 && <h2>Selected work</h2>}
+      {version.projects.map((project) => <section class="resume-project"><h3><a href={project.href}>{project.title}</a></h3><p>{project.text}</p></section>)}
+      {"civic" in version && <><h2>Civic engagement</h2><p>{version.civic}</p></>}
+      <h2>Education & certification</h2>
+      {profile.education.map((line) => <p>{line}</p>)}
+    </div>
+    <p class="resume-updated">Updated {updated} · <a href="/contact">Get in touch</a></p>
+  </main>
+</Base>

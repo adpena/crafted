@@ -83,18 +83,19 @@ test('writing lists published Texas AFT articles and hides the Action Pages arti
   expect((await request.get('/action-pages')).status()).toBe(200);
 });
 
-test('resumes and contact are reachable from the homepage', async ({ page, request }) => {
+test('general resume and contact are reachable, while software remains unlinked', async ({ page, request }) => {
   await page.goto('/');
-  for (const focus of ['software', 'research']) {
-    await page.getByRole('navigation', { name: 'Resumes and contact' }).getByRole('link', { name: `${focus === 'software' ? 'Software' : 'Research'} resume` }).click();
-    await expect(page).toHaveURL(new RegExp(`/resume/${focus}`));
-    await expect(page.getByRole('heading', { name: 'Experience', exact: true })).toBeVisible();
-    const href = await page.getByRole('link', { name: 'Download PDF' }).getAttribute('href');
-    const pdf = await request.get(href!);
-    expect(pdf.status()).toBe(200);
-    expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
-    await page.goto('/');
-  }
+  const nav = page.getByRole('navigation', { name: 'Resumes and contact' });
+  await expect(nav.locator('a[href="/resume/software"]')).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Resume', exact: true }).click();
+  await expect(page).toHaveURL(/\/resume$/);
+  await expect(page.getByRole('heading', { name: 'Experience', exact: true })).toBeVisible();
+  const href = await page.getByRole('link', { name: 'Download PDF' }).getAttribute('href');
+  const pdf = await request.get(href!);
+  expect(pdf.status()).toBe(200);
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  expect((await request.get('/resume/software')).status()).toBe(200);
+  await page.goto('/');
   await page.getByRole('navigation', { name: 'Resumes and contact' }).getByRole('link', { name: 'Get in touch' }).click();
   await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'contact@adpena.com' })).toBeVisible();
@@ -151,4 +152,26 @@ test('EmDash plugin routes retain JSON errors and serve scripts through site ass
     expect(script.url()).toContain('/api/action/');
   }
   expect((await request.get('/_emdash/api/plugins/action-pages/stats')).status()).toBe(401);
+});
+
+test('resume pages share reviewed chronology and separate view and download actions', async ({ page, request }) => {
+  for (const focus of ['software', 'research']) {
+    await page.goto(`/resume/${focus}`);
+    await expect(page.getByRole('heading', { name: 'Legislative Director 2020–2021 | Communications Director 2017–2020', exact: true })).toBeVisible();
+    await expect(page.locator('.resume-job-meta').last()).toContainText('April 2015–January 2017');
+    const pdfPath = focus === 'research' ? '/resumes/Alejandro_Pena_Resume.pdf' : '/resumes/Alejandro_Pena_Software_Resume.pdf';
+    const view = page.getByRole('link', { name: 'View PDF', exact: true });
+    const download = page.getByRole('link', { name: 'Download PDF', exact: true });
+    await expect(view).toHaveAttribute('href', pdfPath);
+    expect(await view.getAttribute('download')).toBeNull();
+    await expect(download).toHaveAttribute('href', pdfPath);
+    expect(await download.getAttribute('download')).not.toBeNull();
+    const pdf = await request.get(pdfPath);
+    expect(pdf.status()).toBe(200);
+    expect(pdf.headers()['content-type']).toContain('application/pdf');
+    expect(pdf.headers()['content-disposition'] ?? '').not.toContain('attachment');
+    await expect(page.getByRole('link', { name: 'adpena@gmail.com', exact: true })).toHaveAttribute('href', 'mailto:adpena@gmail.com');
+    await expect(page.getByRole('link', { name: '(512) 808-7500', exact: true })).toHaveAttribute('href', 'tel:+15128087500');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  }
 });

@@ -67,8 +67,9 @@ function checkPrepared(state) {
   if (state.tree !== run('git', ['rev-parse', 'HEAD^{tree}']).trim()) throw new Error('Git tree changed since prepare. Prepare again.');
 }
 export async function verifyLive(origin = 'https://adpena.com') {
-  const paths = ['/', '/?focus=software', '/?focus=research', '/?focus=writing', '/action-pages', '/about', '/contact', '/resume/software', '/resume/research', '/sitemap.xml', '/sitemap-writing.xml', '/rss.xml',
+  const paths = ['/', '/?focus=software', '/?focus=research', '/?focus=writing', '/action-pages', '/about', '/contact', '/resume', '/resume/software', '/resume/research', '/sitemap.xml', '/sitemap-writing.xml', '/rss.xml',
     '/resumes/alejandro-pena-software.pdf', '/resumes/alejandro-pena-research.pdf',
+    '/resumes/Alejandro_Pena_Software_Resume.pdf', '/resumes/Alejandro_Pena_Resume.pdf',
     '/work/dev/teadata', '/work/dev/molt', '/work/dev/comma-lab', '/work/dev/freeinvoicemaker',
     '/work/policy/the-lost-decade-and-a-half', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
   const checked = [];

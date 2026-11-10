@@ -7,7 +7,7 @@ import lighthouse from 'lighthouse';
 import { launch } from 'chrome-launcher';
 
 const origin = 'http://localhost:4322';
-const paths = ['/', '/about', '/resume/software', '/work/policy/fiscal-impact-of-charter-school-expansion'];
+const paths = ['/', '/about', '/resume', '/work/policy/fiscal-impact-of-charter-school-expansion'];
 const thresholds = { performance: .9, accessibility: .95, 'best-practices': .95, seo: .9 };
 const state = process.env.PORTFOLIO_TEST_STATE || '.portfolio-release/test-state';
 const server = spawn('node_modules/.bin/wrangler', ['dev', '--local', '--port', '4322', '--persist-to', state], { stdio: ['ignore', 'pipe', 'pipe'] });

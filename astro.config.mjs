@@ -18,6 +18,8 @@ const cms = emdash({
 export default defineConfig({
 	output: "server",
 	redirects: {
+		"/resumes/alejandro-pena-research.pdf": "/resumes/Alejandro_Pena_Resume.pdf",
+		"/resumes/alejandro-pena-software.pdf": "/resumes/Alejandro_Pena_Software_Resume.pdf",
 		"/api/_plugin/action-pages/web-component.js": "/api/action/web-component.js",
 	},
 	adapter: cloudflare({ persistState: process.env.PORTFOLIO_TEST_STATE ? { path: process.env.PORTFOLIO_TEST_STATE } : true }),
