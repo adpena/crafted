@@ -49,32 +49,22 @@ jobs:
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
       CRAFTED_RELEASE_MODE: ${{ inputs.mode }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CRAFTED_CLOUDFLARE_ACCOUNT_ID }}
-      CRAFTED_BACKUP_BUCKET: ${{ vars.CRAFTED_BACKUP_BUCKET }}
-      CRAFTED_BACKUP_AGE_RECIPIENT: ${{ vars.CRAFTED_BACKUP_AGE_RECIPIENT }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.reviewed_sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22'
-      - name: Validate checkout and backup configuration
+      - name: Validate checkout and presentation-only scope
         run: node scripts/portfolio-release-ci.mjs validate
-      - name: Install locked dependencies and age
-        run: |
-          npm ci --ignore-scripts
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends age
-      - name: Prepare, preserve private backup, publish and verify
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Check included recovery or explicitly publish and verify
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CRAFTED_CLOUDFLARE_RELEASE_TOKEN }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.CRAFTED_BACKUP_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CRAFTED_BACKUP_R2_SECRET_ACCESS_KEY }}
-          AWS_REGION: auto
-          AWS_PAGER: ''
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           ASTRO_TELEMETRY_DISABLED: '1'
           WRANGLER_SEND_METRICS: 'false'
         run: bash scripts/portfolio-release-ci.sh
