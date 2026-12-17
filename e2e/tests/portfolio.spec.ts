@@ -27,10 +27,11 @@ test('legislative work is visible before the software and research collections',
   await page.goto('/');
   const policy = page.getByRole('region', { name: 'Legislative & policy work' });
   await expect(policy.getByRole('heading')).toBeVisible();
-  await expect(policy.getByRole('link', { name: 'Legislative experience' })).toHaveAttribute('href', '/resume');
+  await expect(policy.getByRole('link', { name: 'Legislative résumé' })).toHaveAttribute('href', '/resume');
   expect(await page.locator('.policy-intro + .selected-work').count()).toBe(1);
   for (const link of await policy.getByRole('link').all()) {
     expect((await request.get((await link.getAttribute('href'))!)).status()).toBe(200);
+    expect(await link.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   }
 });
 
