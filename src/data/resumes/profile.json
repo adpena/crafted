@@ -2,7 +2,7 @@
   "name": "Alejandro Peña",
   "location": "Austin, Texas",
   "email": "adpena@gmail.com",
-  "updated": "2026-11-10",
+  "updated": "2026-12-17",
   "education": [
     "Rice University — B.A. in Political Science; Minor in Business, May 2013. Presidential Scholar.",
     "PCAP — Certified Associate in Python Programming, 2019."
@@ -36,7 +36,7 @@
       ],
       "research": [
         "Served as a registered lobbyist and lead Texas House legislative agent. Worked across party lines and with policy, communications, and organizing colleagues to turn analysis and research into testimony, amendments, briefs, newsletters, and lawmaker follow-up; mentored junior colleagues.",
-        "Drafted legislative proposals and worked with House offices on bill filing and hearing preparation; recruited and prepared witnesses. Worked with Rep. Donna Howard’s office and others on an adopted author amendment to House Bill 100 (88-R) that restored language reserving 25% of compensation funding from a basic allotment increase for support staff.",
+        "Drafted legislative proposals and worked with House offices on bill filing and hearing preparation; recruited and prepared witnesses. Worked with Rep. Donna Howard’s office and others on an adopted author amendment to House Bill 100 (88-R) that restored House language that made support staff eligible for raises.",
         "Researched education policy issues including school finance, educator certification and retention, accountability, and state intervention. Developed and modeled an alternative $1.403 billion educator workforce proposal for Senate Bill 9 (88-R), using statewide Texas Education Directory (AskTED) and Public Education Information Management System (PEIMS) data to estimate district-level effects during session.",
         "Researched and wrote The Lost Decade (and a Half) in 2024, analyzing inflation-adjusted educator pay and recruitment and retention. Separately built the 1,019-district salary analysis and interactive map for the original 2022 Lost Decade white paper, helping the Houston Federation of Teachers make its case in pay negotiations that resulted in an 11% average raise for teachers and staff on the teacher pay scale.",
         "Collaborated with Every Texan in the 2023 regular session (88-R) to model estimated fiscal effects of voucher proposals on school districts and legislative districts under explicit participation scenarios. Produced spreadsheets and custom handouts for all 150 House and 31 Senate districts; worked with communications colleagues on ready-made communications and social media posts.",
@@ -52,12 +52,12 @@
         "Directed research, constituent services, communications, and stakeholder work; drafted legislation and managed aides and session deadlines."
       ],
       "research": [
-        "Directed the legislative portfolio; staffed State Affairs, Ways & Means, and Corrections; drafted bills, amendments, budget riders, points of order, voting recommendations, and member briefings. Assigned and reviewed aides’ work; trained them in Legislative Council research and casework tools, constituent service, and agency coordination. Handled casework and correspondence and organized town halls. Prepared speeches and talking points; managed the newsletter, website, and social media.",
+        "Directed the legislative portfolio; staffed State Affairs, Ways & Means, and Corrections; drafted bills, amendments, budget riders, points of order, voting recommendations, and member briefings. Assigned and reviewed aides’ work; trained them in Legislative Council research and casework tools, constituent services, and agency coordination. Handled casework and correspondence and organized town halls. Prepared speeches and talking points; managed the newsletter, website, and social media.",
         "Prepared research, amendment materials, and talking points for a House-adopted 2021 budget amendment requiring timely distribution of federal Elementary and Secondary School Emergency Relief (ESSER) II and III funds to schools and prohibiting their use to supplant state education funding.",
         "Principal drafter of House Bill 2108 (86-R); led stakeholder and legislative work through enactment of its substantive framework in Senate Bill 572 (86-R), expanding Texas cottage food law.",
         "Worked with Mobile Loaves & Fishes to draft and pass House Bill 115 (87-R), removing a property tax exemption barrier to Community First! Village’s planned permanent supportive housing expansion.",
         "Helped structure City of Austin and Austin Police Retirement System negotiations that produced House Bill 4368 (87-R) to restore a path to solvency. Tracked contested issues, prepared the member, and translated agreements into policy language.",
-        "Developed policy across public education, taxation, housing, broadband, utilities, pensions, appropriations, and local control; coordinated the Travis County delegation’s 2021 redistricting work."
+        "Developed policy on public education, taxation, housing, broadband, utilities, pensions, appropriations, and local control. Led the Travis County delegation’s 2021 redistricting staff work, using RedAppl to draw Rep. Rodriguez’s proposed district, merge members’ maps into one plan, and draft floor amendments."
       ]
     },
     {
@@ -112,13 +112,13 @@
     },
     "research": {
       "title": "Resume",
-      "summary": "Former Texas House Legislative Director and lead House legislative agent for the Texas American Federation of Teachers (Texas AFT), with 11+ years in state policy. Bring broad policy knowledge, quantitative analysis skills, and extensive Capitol and stakeholder relationships to legislative strategy, staff leadership, and constituent service. Use Python and SQL to turn complex public data into clear analysis and practical tools for policy and advocacy.",
-      "skills": "Microsoft Office (Word, Excel, PowerPoint, and Outlook) and Google Workspace (Docs, Sheets, Slides, and Gmail); automated Word, PDF, and Excel reporting; Python and SQL; data visualization and geospatial analysis; web development (Django, JavaScript, HTML/CSS); survey data analysis; public records research and information requests; Google Apps Script and Microsoft Power Automate.",
+      "summary": "Former Texas House Legislative Director and lead House legislative agent for the Texas American Federation of Teachers (Texas AFT), with 11+ years in state policy. Bring broad policy knowledge, quantitative analysis skills, and extensive Capitol and stakeholder relationships to legislative strategy, staff leadership, and constituent services. Use Python and SQL to turn complex public data into clear analysis and practical tools for policy and advocacy.",
+      "skills": "Texas legislative research and constituent services systems; Microsoft Office (Word, Excel, PowerPoint, and Outlook) and Google Workspace (Docs, Sheets, Slides, and Gmail); Adobe Illustrator, Photoshop, and Acrobat; automated Word, PDF, and Excel reporting; Python and SQL; data visualization and geospatial analysis; web development (Django, JavaScript, HTML/CSS); survey data analysis; public records research and information requests; Google Apps Script and Microsoft Power Automate; VAN.",
       "projects": [],
       "civic": "Former Travis County Democratic Precinct 431 chair; delegate, 2024 Democratic National Convention.",
       "pdfFilename": "Alejandro_Pena_Resume.pdf",
       "pdfMode": "approved-original",
-      "pdfSha256": "fcec1fdba709b50b2d1a39f132313a0b68fdf5a65feee737d643685c3d6ce987"
+      "pdfSha256": "203635df15990dd5db34017e97f14053587e7cb8583cbe72db2aa6e53cd27e9a"
     }
   },
   "links": [

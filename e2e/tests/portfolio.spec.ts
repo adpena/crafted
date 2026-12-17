@@ -23,6 +23,18 @@ test('software and research have equal space and visible descriptions', async ({
   }
 });
 
+test('legislative work is visible before the software and research collections', async ({ page, request }) => {
+  await page.goto('/');
+  const policy = page.getByRole('region', { name: 'Legislative & policy work' });
+  await expect(policy.getByRole('heading')).toBeVisible();
+  await expect(policy.getByRole('link', { name: 'Legislative résumé' })).toHaveAttribute('href', '/resume');
+  expect(await page.locator('.policy-intro + .selected-work').count()).toBe(1);
+  for (const link of await policy.getByRole('link').all()) {
+    expect((await request.get((await link.getAttribute('href'))!)).status()).toBe(200);
+    expect(await link.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test('filters survive links, reloads, and browser history', async ({ page }) => {
   await page.goto('/?focus=research#work');
   await expect(page.locator('.work-index')).toHaveAttribute('data-filter', 'research');
