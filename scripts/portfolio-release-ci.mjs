@@ -36,7 +36,8 @@ export function assertConfig(env) {
 }
 
 export function assertPresentationChanges(paths) {
-  if (!paths.length || paths.some(path => !allowedPaths.has(path))) {
+  const required = ['src/pages/index.astro', 'src/data/resumes/profile.json', 'public/resumes/Alejandro_Pena_Resume.pdf'];
+  if (required.some(path => !paths.includes(path)) || paths.some(path => !allowedPaths.has(path))) {
     throw new Error('Refusing changes outside the reviewed portfolio presentation and release guard paths.');
   }
 }
