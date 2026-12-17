@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, existsSy
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { checkCiBeforeDeploy } from './portfolio-release-ci.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = resolve(root, 'node_modules/.bin/wrangler');
@@ -73,6 +74,8 @@ export async function verifyLive(origin = 'https://adpena.com') {
     '/work/dev/teadata', '/work/dev/molt', '/work/dev/comma-lab', '/work/dev/freeinvoicemaker',
     '/work/policy/the-lost-decade-and-a-half', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
   const checked = [];
+  const verifyPresentation = process.env.GITHUB_ACTIONS === 'true' && process.env.CRAFTED_RELEASE_MODE === 'release';
+  if (verifyPresentation) paths.push('/work/policy/hb2-support-staff-raises');
   for (const path of paths) {
     const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(30000) });
     if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
@@ -82,6 +85,13 @@ export async function verifyLive(origin = 'https://adpena.com') {
     } else {
       if (excludedPaths.some((excludedPath) => body.includes(excludedPath))) throw new Error(`${path}: excluded project exposed`);
       if (path === '/' && (!body.includes('Selected work') || !body.includes('CharterCostTracker'))) throw new Error('Homepage is stale or incomplete');
+      if (verifyPresentation && path === '/' && !['Legislative &amp; policy work', '/resume', '/work/policy/the-lost-decade-and-a-half',
+        '/work/policy/hb2-support-staff-raises'].every(value => body.includes(value))) {
+        throw new Error('Homepage is missing the reviewed legislative and policy work.');
+      }
+      if (verifyPresentation && path === '/resume' && !['RedAppl', 'VAN', 'eligible for raises'].every(value => body.includes(value))) {
+        throw new Error('The legislative résumé is stale or incomplete.');
+      }
       if (path === '/about' && !body.includes('full-stack engineer')) throw new Error('About content is missing');
     }
     checked.push(path);
@@ -136,6 +146,7 @@ async function main() {
     run('npm', ['run', 'build'], true);
     checkPrepared(state);
     if (run('git', ['status', '--porcelain']).trim()) throw new Error('Checks changed the working tree; review and commit before shipping.');
+    await checkCiBeforeDeploy(state);
     run(wrangler, ['deploy'], true);
     for (const key of ['work-sections-v1', 'work-sections-v2']) run(wrangler, ['kv', 'key', 'delete', key, '--binding', 'CACHE', '--remote']);
     checkPrepared(state);

@@ -1,0 +1,70 @@
+name: Release Crafted portfolio
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full reviewed main commit SHA
+        required: true
+        type: string
+      mode:
+        description: Check setup without publishing, or explicitly release
+        type: choice
+        required: true
+        default: check-setup
+        options: [check-setup, release]
+permissions: {}
+concurrency:
+  group: crafted-production-release
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      CRAFTED_RELEASE_MODE: ${{ inputs.mode }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify exact current main and its passing Quality Checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == adpena/crafted && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$REVIEWED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$CRAFTED_RELEASE_MODE" == check-setup || "$CRAFTED_RELEASE_MODE" == release ]]
+          [[ "$(gh api repos/adpena/crafted/branches/main --jq .commit.sha)" == "$REVIEWED_SHA" ]]
+          gh api "repos/adpena/crafted/actions/workflows/quality-checks.yml/runs?event=push&head_sha=$REVIEWED_SHA&branch=main&per_page=10" \
+            --jq 'any(.workflow_runs[]; .event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")' | grep -qx true
+  release:
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: crafted-production
+    permissions:
+      contents: read
+    env:
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      CRAFTED_RELEASE_MODE: ${{ inputs.mode }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CRAFTED_CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.reviewed_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+      - name: Validate checkout and presentation-only scope
+        run: node scripts/portfolio-release-ci.mjs validate
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Check included recovery or explicitly publish and verify
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRAFTED_CLOUDFLARE_RELEASE_TOKEN }}
+          ASTRO_TELEMETRY_DISABLED: '1'
+          WRANGLER_SEND_METRICS: 'false'
+        run: bash scripts/portfolio-release-ci.sh
