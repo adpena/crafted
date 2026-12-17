@@ -1,25 +1,21 @@
 import { expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { assertDispatch, assertConfig, assertBucket, assertStoredBackup, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
+import { assertDispatch, assertConfig, assertPresentationChanges, assertNoMedia, parseBookmark, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
 
 const sha = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
 const id = 'fea88876-a5b8-4c90-85a6-aaaaaaaaaaaa';
-const etag = '"' + 'a'.repeat(32) + '"';
 const env = {
   GITHUB_ACTIONS:'true', GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_REPOSITORY:'adpena/crafted',
   GITHUB_REF:'refs/heads/main', GITHUB_SHA:sha, REVIEWED_SHA:sha, CRAFTED_RELEASE_MODE:'release',
-  GITHUB_RUN_ID:'10', GITHUB_RUN_ATTEMPT:'1',
-  CLOUDFLARE_ACCOUNT_ID:'c'.repeat(32), CRAFTED_BACKUP_BUCKET:'example-private-backups',
-  CRAFTED_BACKUP_AGE_RECIPIENT:'age1' + 'q'.repeat(58),
+  CLOUDFLARE_ACCOUNT_ID:'c'.repeat(32),
 };
-const managed = { success:true, result:{enabled:false} };
-const custom = { success:true, result:{domains:[]} };
-const lock = { success:true, result:{rules:[{enabled:true,prefix:'crafted/',condition:{type:'Age',maxAgeSeconds:2592000}}]} };
+const time = '2026-12-17T12:00:00Z';
+const now = Date.parse(time) + 60_000;
+const bookmark = '00000001-00000002-00004e2f-0a83ea2fceebc654de0640c422be4653';
 const state = {commit:sha, tree:'def', backupSha256:digest};
-const receipt = {reviewedSha:sha, gitTree:state.tree, manifestSha:digest, archiveSha:digest,
-  bucket:env.CRAFTED_BACKUP_BUCKET, key:'crafted/'+sha+'/10-1.tar.gz.age', etag,
-  recipient:env.CRAFTED_BACKUP_AGE_RECIPIENT, predecessor:id};
+const receipt = {reviewedSha:sha, gitTree:state.tree, manifestSha:digest,
+  recoveryTime: time, bookmark, predecessor:id};
 
 it('rejects automatic events, other repositories and unreviewed or stale SHAs', () => {
   expect(() => assertDispatch(env, sha, sha)).not.toThrow();
@@ -30,31 +26,34 @@ it('rejects automatic events, other repositories and unreviewed or stale SHAs', 
   expect(() => assertDispatch(env, sha, 'd'.repeat(40))).toThrow();
 });
 
-it('refuses the media bucket, public backups, missing settings and unrelated or short locks', () => {
+it('requires the fixed account form, exact Cloudflare recovery point and no external media', () => {
   expect(() => assertConfig(env)).not.toThrow();
-  expect(() => assertConfig({...env, CRAFTED_BACKUP_BUCKET:'crafted-media'})).toThrow();
-  expect(() => assertConfig({...env, CRAFTED_BACKUP_AGE_RECIPIENT:'missing'})).toThrow();
-  expect(() => assertBucket(managed, custom, lock)).not.toThrow();
-  expect(() => assertBucket({success:true,result:{enabled:true}}, custom, lock)).toThrow();
-  expect(() => assertBucket(managed, {success:true,result:{domains:[{enabled:false}]}}, lock)).toThrow();
-  expect(() => assertBucket(managed, custom, {})).toThrow();
-  for (const rule of [{prefix:'other/'}, {enabled:false}, {condition:{type:'Age',maxAgeSeconds:100}}])
-    expect(() => assertBucket(managed, custom, {success:true,result:{rules:[{...lock.result.rules[0],...rule}]}})).toThrow();
+  expect(() => assertConfig({...env, CLOUDFLARE_ACCOUNT_ID:'wrong'})).toThrow();
+  expect(parseBookmark({success:true,result:{bookmark}})).toBe(bookmark);
+  expect(() => parseBookmark({success:false,result:{bookmark}})).toThrow();
+  expect(() => parseBookmark({success:true,result:{bookmark:'malformed'}})).toThrow();
+  expect(() => assertNoMedia(0)).not.toThrow();
+  for (const value of [1, -1, '0', undefined]) expect(() => assertNoMedia(value)).toThrow();
 });
 
-it('requires the same encrypted bytes, metadata hash and ETag', () => {
-  const put = {ETag:etag}, get = {ETag:etag,Metadata:{sha256:digest}};
-  expect(() => assertStoredBackup(put,get,digest,digest)).not.toThrow();
-  expect(() => assertStoredBackup(put,get,digest,'c'.repeat(64))).toThrow();
-  expect(() => assertStoredBackup(put,{...get,ETag:'different'},digest,digest)).toThrow();
-  expect(() => assertStoredBackup(put,{...get,Metadata:{}},digest,digest)).toThrow();
+it('accepts the exact PR #13 presentation changes and refuses unrelated or storage mutations', () => {
+  const presentation = ['src/pages/index.astro', 'src/styles/global.css', 'src/data/resumes/profile.json',
+    'public/resumes/Alejandro_Pena_Resume.pdf', 'tests/resume-data.test.ts', 'e2e/tests/portfolio.spec.ts'];
+  expect(() => assertPresentationChanges(presentation)).not.toThrow();
+  for (const path of ['wrangler.jsonc','src/worker.ts','migrations/0007.sql','package.json',
+    'scripts/seed.mjs', 'src/pages/api/admin/backup.ts', 'public/resumes/private.pdf', 'src/assets/evil.js',
+    '.github/workflows/other-deploy.yml', 'backups/data.sql', 'src/pages/index.astro\nother']) {
+    expect(() => assertPresentationChanges([...presentation, path])).toThrow();
+  }
+  expect(() => assertPresentationChanges([])).toThrow();
 });
 
 it('stops on competing deployments and stale backup receipts', () => {
-  expect(() => assertReceipt(receipt,state,env,id,digest)).not.toThrow();
-  expect(() => assertReceipt(receipt,state,env,id.replace('a','b'),digest)).toThrow();
-  for (const invalid of [{recipient:'different'}, {manifestSha:'different'}, {gitTree:'different'}, {key:'different'}])
-    expect(() => assertReceipt({...receipt,...invalid},state,env,id,digest)).toThrow();
+  expect(() => assertReceipt(receipt,state,env,id,bookmark,now)).not.toThrow();
+  expect(() => assertReceipt(receipt,state,env,id.replace('a','b'),bookmark,now)).toThrow();
+  for (const invalid of [{bookmark:'different'}, {manifestSha:'different'}, {gitTree:'different'}, {recoveryTime:'bad'}])
+    expect(() => assertReceipt({...receipt,...invalid},state,env,id,bookmark,now)).toThrow();
+  expect(() => assertReceipt(receipt,state,env,id,bookmark,now + 46 * 60_000)).toThrow();
   const active = {id, created_on:'2026-12-17T12:00:00Z',
     versions:[{version_id:id.replace('a','b'),percentage:100}]};
   expect(deploymentIdentity(active)).toBe(id);
@@ -73,7 +72,9 @@ it('keeps automatic deployment events and GitHub production artifacts out of the
   expect(wrapper.indexOf('== check-setup')).toBeLessThan(wrapper.indexOf('npm run release:prepare'));
   expect(readFileSync('scripts/portfolio-release-ci.mjs','utf8')).toContain("env.CRAFTED_RELEASE_MODE !== 'release'");
   expect(workflow).toContain('environment: crafted-production');
-  expect(workflow).not.toMatch(/upload-artifact|wrangler deploy/);
+  expect(workflow).not.toMatch(/upload-artifact|wrangler deploy|AWS_|CRAFTED_BACKUP_/);
+  expect(wrapper).not.toMatch(/time-travel restore|r2.*(?:get|put|create)|upload-artifact/);
+  expect(wrapper).toContain('CRAFTED_RELEASE_NO_EXTERNAL_MEDIA=1');
   const native = readFileSync('scripts/portfolio-release.mjs','utf8');
   expect(native).toContain('await checkCiBeforeDeploy(state);');
   expect(native.indexOf('await checkCiBeforeDeploy(state);')).toBeLessThan(native.indexOf("run(wrangler, ['deploy']"));
