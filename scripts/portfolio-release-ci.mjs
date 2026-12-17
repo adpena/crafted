@@ -7,7 +7,17 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const shaPattern = /^[a-f0-9]{40}$/;
 const sha256Pattern = /^[a-f0-9]{64}$/;
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-const etagPattern = /^"[a-f0-9]{32}"$/;
+const baseline = 'cf5f0e32c033370e177d49cc8446643ef61a6ef8';
+const d1 = '54c69d85-aa2f-403d-93ba-40fb36b05c37';
+const allowedPaths = new Set([
+  '.github/workflows/crafted-production.yml', 'docs/deploy-github.md',
+  'scripts/portfolio-release.mjs', 'scripts/portfolio-release-ci.mjs',
+  'scripts/portfolio-release-ci.sh', 'scripts/backup-site.py',
+  'tests/portfolio-production-release.test.ts',
+  'src/pages/index.astro', 'src/styles/global.css', 'src/data/resumes/profile.json',
+  'public/resumes/Alejandro_Pena_Resume.pdf', 'tests/resume-data.test.ts',
+  'e2e/tests/portfolio.spec.ts',
+]);
 
 export function assertDispatch(env, head, main) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
@@ -20,31 +30,27 @@ export function assertDispatch(env, head, main) {
 }
 
 export function assertConfig(env) {
-  const bucket = env.CRAFTED_BACKUP_BUCKET ?? '';
-  if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') ||
-      !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) || bucket === 'crafted-media' ||
-      !/^age1[0-9a-z]{58}$/.test(env.CRAFTED_BACKUP_AGE_RECIPIENT ?? '') ||
-      !/^[1-9]\d*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT ?? '')) {
-    throw new Error('Required Crafted account and private backup configuration is missing or invalid.');
+  if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID ?? '')) {
+    throw new Error('Required Crafted Cloudflare account ID is missing or invalid.');
   }
 }
 
-export function assertBucket(managed, custom, lock) {
-  if (managed.success !== true || managed.result?.enabled !== false ||
-      custom.success !== true || !Array.isArray(custom.result?.domains) || custom.result.domains.length !== 0 ||
-      lock.success !== true || !Array.isArray(lock.result?.rules) ||
-      !lock.result.rules.some(rule => rule.enabled === true && ['', 'crafted/'].includes(rule.prefix) &&
-        (rule.condition?.type === 'Indefinite' || (rule.condition?.type === 'Age' &&
-          Number.isInteger(rule.condition.maxAgeSeconds) && rule.condition.maxAgeSeconds >= 30 * 24 * 3600)))) {
-    throw new Error('Backup bucket must have no public domains and a retention lock of at least 30 days.');
+export function assertPresentationChanges(paths) {
+  if (!paths.length || paths.some(path => !allowedPaths.has(path))) {
+    throw new Error('Refusing changes outside the reviewed portfolio presentation and release guard paths.');
   }
 }
 
-export function assertStoredBackup(put, get, ciphertextSha, downloadedSha) {
-  if (!sha256Pattern.test(ciphertextSha) || ciphertextSha !== downloadedSha ||
-      !etagPattern.test(put.ETag ?? '') || get.ETag !== put.ETag || get.Metadata?.sha256 !== ciphertextSha) {
-    throw new Error('Encrypted backup ETag, metadata or downloaded bytes did not verify.');
+export function parseBookmark(response) {
+  const value = response?.result?.bookmark;
+  if (response?.success !== true || !/^[a-f0-9]{8}(?:-[a-f0-9]{8}){2}-[a-f0-9]{32}$/.test(value ?? '')) {
+    throw new Error('Could not verify native D1 Time Travel recovery.');
   }
+  return value;
+}
+
+export function assertNoMedia(mediaCount) {
+  if (mediaCount !== 0) throw new Error('Included recovery cannot cover external media.');
 }
 
 export function deploymentIdentity(active) {
@@ -56,15 +62,14 @@ export function deploymentIdentity(active) {
   return active.id;
 }
 
-export function assertReceipt(receipt, state, env, predecessor, archiveSha) {
-  const key = 'crafted/' + env.REVIEWED_SHA + '/' + env.GITHUB_RUN_ID + '-' + env.GITHUB_RUN_ATTEMPT + '.tar.gz.age';
+export function assertReceipt(receipt, state, env, predecessor, bookmark, now = Date.now()) {
+  const recoveryTime = Date.parse(receipt.recoveryTime);
   if (receipt.reviewedSha !== env.REVIEWED_SHA || state.commit !== env.REVIEWED_SHA ||
-      receipt.gitTree !== state.tree || receipt.manifestSha !== state.backupSha256 ||
-      !sha256Pattern.test(receipt.archiveSha ?? '') || archiveSha !== receipt.archiveSha ||
-      receipt.bucket !== env.CRAFTED_BACKUP_BUCKET || !etagPattern.test(receipt.etag ?? '') ||
-      receipt.recipient !== env.CRAFTED_BACKUP_AGE_RECIPIENT || receipt.key !== key ||
-      !idPattern.test(receipt.predecessor ?? '') || receipt.predecessor !== predecessor) {
-    throw new Error('Verified backup, reviewed revision or live Cloudflare predecessor changed.');
+      receipt.gitTree !== state.tree || !sha256Pattern.test(receipt.manifestSha ?? '') ||
+      receipt.manifestSha !== state.backupSha256 || receipt.predecessor !== predecessor ||
+      !idPattern.test(predecessor ?? '') || receipt.bookmark !== bookmark || !bookmark ||
+      !Number.isFinite(recoveryTime) || recoveryTime > now || now - recoveryTime > 45 * 60_000) {
+    throw new Error('Verified backup, recovery point, reviewed revision or predecessor changed.');
   }
 }
 
@@ -78,39 +83,58 @@ const currentDeployment = () => deploymentIdentity(JSON.parse(run(
 const checkMain = (env) => assertDispatch(env, run('git', ['rev-parse', 'HEAD']).trim(),
   run('git', ['ls-remote', '--exit-code', 'https://github.com/adpena/crafted.git', 'refs/heads/main']).trim().split(/\s+/)[0]);
 
-async function verifyPrivateR2(env) {
+const checkScope = () => {
+  run('git', ['merge-base', '--is-ancestor', baseline, 'HEAD']);
+  const paths = run('git', ['diff', '--no-renames', '--name-only', '-z', baseline, 'HEAD']).split('\0').filter(Boolean);
+  assertPresentationChanges(paths);
+  // Refuse deletions, symlinks and gitlinks at otherwise permitted paths.
+  const entries = run('git', ['ls-tree', '-z', 'HEAD', '--', ...paths]).split('\0').filter(Boolean);
+  if (entries.length !== paths.length || entries.some(entry => !/^100(?:644|755) blob [a-f0-9]{40}\t/.test(entry))) {
+    throw new Error('Only regular files are allowed on the presentation release path.');
+  }
+};
+
+async function bookmark(env, timestamp) {
   assertConfig(env);
   if (!env.CLOUDFLARE_API_TOKEN) throw new Error('Scoped release credential is missing.');
-  const target = 'https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID +
-    '/r2/buckets/' + env.CRAFTED_BACKUP_BUCKET;
-  const settings = await Promise.all(['/domains/managed', '/domains/custom', '/lock'].map(async path => {
-    const response = await fetch(target + path, {
-      headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN },
-      redirect: 'error', signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) throw new Error('Cloudflare did not confirm private backup settings.');
-    return response.json();
-  }));
-  assertBucket(...settings);
+  const target = new URL('https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID +
+    '/d1/database/' + d1 + '/time_travel/bookmark');
+  if (timestamp) target.searchParams.set('timestamp', timestamp);
+  const response = await fetch(target, {
+    headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN },
+    redirect: 'error', signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error('Cloudflare did not confirm the D1 recovery point.');
+  return parseBookmark(await response.json());
 }
 
 export async function checkCiBeforeDeploy(state, env = process.env) {
   if (env.GITHUB_ACTIONS !== 'true') return;
   if (env.CRAFTED_RELEASE_MODE !== 'release') throw new Error('Setup check cannot publish.');
   checkMain(env);
-  await verifyPrivateR2(env);
+  checkScope();
   const receipt = readJson(resolve(root, '.portfolio-release/ci-backup.json'));
-  const archive = resolve(env.RUNNER_TEMP, 'crafted-release-backup', 'backup.tar.gz.age');
-  const archiveSha = run('sha256sum', [archive]).trim().split(/\s+/)[0];
-  assertReceipt(receipt, state, env, currentDeployment(), archiveSha);
+  assertReceipt(receipt, state, env, currentDeployment(), await bookmark(env, receipt.recoveryTime));
 }
 
 async function main(command, env) {
   if (command === 'validate') {
     assertConfig(env);
     checkMain(env);
-  } else if (command === 'backup-settings') {
-    await verifyPrivateR2(env);
+    checkScope();
+  } else if (command === 'target') {
+    const info = JSON.parse(run(resolve(root, 'node_modules/.bin/wrangler'), ['d1', 'info', 'crafted', '--json']));
+    if (info.uuid !== d1) throw new Error('Wrong D1 target.');
+    const query = JSON.parse(run(resolve(root, 'node_modules/.bin/wrangler'),
+      ['d1', 'execute', 'crafted', '--remote', '--command', 'SELECT COUNT(*) AS n FROM media', '--json']));
+    if (query.length !== 1 || query[0].success !== true || query[0].results?.length !== 1) {
+      throw new Error('Could not check for external media.');
+    }
+    assertNoMedia(query[0].results[0].n);
+  } else if (command === 'bookmark') {
+    const timestamp = process.argv[3];
+    if (timestamp && !Number.isFinite(Date.parse(timestamp))) throw new Error('Invalid recovery time.');
+    console.log(await bookmark(env, timestamp));
   } else if (command === 'deployment') {
     console.log(currentDeployment());
   } else if (command === 'backup-directory') {
