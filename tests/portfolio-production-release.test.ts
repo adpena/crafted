@@ -8,7 +8,7 @@ const id = 'fea88876-a5b8-4c90-85a6-aaaaaaaaaaaa';
 const etag = '"' + 'a'.repeat(32) + '"';
 const env = {
   GITHUB_ACTIONS:'true', GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_REPOSITORY:'adpena/crafted',
-  GITHUB_REF:'refs/heads/main', GITHUB_SHA:sha, REVIEWED_SHA:sha,
+  GITHUB_REF:'refs/heads/main', GITHUB_SHA:sha, REVIEWED_SHA:sha, CRAFTED_RELEASE_MODE:'release',
   GITHUB_RUN_ID:'10', GITHUB_RUN_ATTEMPT:'1',
   CLOUDFLARE_ACCOUNT_ID:'c'.repeat(32), CRAFTED_BACKUP_BUCKET:'example-private-backups',
   CRAFTED_BACKUP_AGE_RECIPIENT:'age1' + 'q'.repeat(58),
@@ -24,7 +24,7 @@ const receipt = {reviewedSha:sha, gitTree:state.tree, manifestSha:digest, archiv
 it('rejects automatic events, other repositories and unreviewed or stale SHAs', () => {
   expect(() => assertDispatch(env, sha, sha)).not.toThrow();
   for (const invalid of [{GITHUB_ACTIONS:'false'}, {GITHUB_EVENT_NAME:'pull_request'}, {GITHUB_EVENT_NAME:'push'},
-    {GITHUB_REPOSITORY:'other/crafted'}, {GITHUB_REF:'refs/heads/draft'}, {GITHUB_SHA:'d'.repeat(40)}, {REVIEWED_SHA:'aaaaaaa'}])
+    {GITHUB_REPOSITORY:'other/crafted'}, {GITHUB_REF:'refs/heads/draft'}, {GITHUB_SHA:'d'.repeat(40)}, {REVIEWED_SHA:'aaaaaaa'}, {CRAFTED_RELEASE_MODE:'unexpected'}])
     expect(() => assertDispatch({...env,...invalid}, sha, sha)).toThrow();
   expect(() => assertDispatch(env, 'd'.repeat(40), sha)).toThrow();
   expect(() => assertDispatch(env, sha, 'd'.repeat(40))).toThrow();
@@ -68,6 +68,10 @@ it('keeps automatic deployment events and GitHub production artifacts out of the
   expect(workflow.split('\n').filter(line => /^  (?:push|pull_request|workflow_dispatch|schedule):/.test(line)))
     .toEqual(['  workflow_dispatch:']);
   expect(workflow).toContain('cancel-in-progress: false');
+  expect(workflow).toContain('default: check-setup');
+  const wrapper = readFileSync('scripts/portfolio-release-ci.sh','utf8');
+  expect(wrapper.indexOf('== check-setup')).toBeLessThan(wrapper.indexOf('npm run release:prepare'));
+  expect(readFileSync('scripts/portfolio-release-ci.mjs','utf8')).toContain("env.CRAFTED_RELEASE_MODE !== 'release'");
   expect(workflow).toContain('environment: crafted-production');
   expect(workflow).not.toMatch(/upload-artifact|wrangler deploy/);
   const native = readFileSync('scripts/portfolio-release.mjs','utf8');

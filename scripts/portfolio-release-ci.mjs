@@ -12,6 +12,7 @@ const etagPattern = /^"[a-f0-9]{32}"$/;
 export function assertDispatch(env, head, main) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
       env.GITHUB_REPOSITORY !== 'adpena/crafted' || env.GITHUB_REF !== 'refs/heads/main' ||
+      !['check-setup', 'release'].includes(env.CRAFTED_RELEASE_MODE) ||
       !shaPattern.test(env.REVIEWED_SHA ?? '') ||
       [env.GITHUB_SHA, head, main].some(value => value !== env.REVIEWED_SHA)) {
     throw new Error('Release must be manually dispatched from the exact reviewed adpena/crafted main commit.');
@@ -95,6 +96,7 @@ async function verifyPrivateR2(env) {
 
 export async function checkCiBeforeDeploy(state, env = process.env) {
   if (env.GITHUB_ACTIONS !== 'true') return;
+  if (env.CRAFTED_RELEASE_MODE !== 'release') throw new Error('Setup check cannot publish.');
   checkMain(env);
   await verifyPrivateR2(env);
   const receipt = readJson(resolve(root, '.portfolio-release/ci-backup.json'));

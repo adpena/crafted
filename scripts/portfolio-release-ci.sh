@@ -41,6 +41,12 @@ if (db.uuid !== '54c69d85-aa2f-403d-93ba-40fb36b05c37') {
 }
 JS
 
+if [[ "$CRAFTED_RELEASE_MODE" == check-setup ]]; then
+  printf 'Verified read-only Crafted target access, private backup settings and recovery recipient. No database export or deployment.\n'
+  exit 0
+fi
+[[ "$CRAFTED_RELEASE_MODE" == release ]]
+
 phase="native verified backup"
 npm run release:prepare >"$private/prepare.log" 2>&1
 backup="$(node scripts/portfolio-release-ci.mjs backup-directory)"

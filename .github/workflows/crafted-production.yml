@@ -6,6 +6,12 @@ on:
         description: Full reviewed main commit SHA
         required: true
         type: string
+      mode:
+        description: Check setup without publishing, or explicitly release
+        type: choice
+        required: true
+        default: check-setup
+        options: [check-setup, release]
 permissions: {}
 concurrency:
   group: crafted-production-release
@@ -19,6 +25,7 @@ jobs:
       contents: read
     env:
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      CRAFTED_RELEASE_MODE: ${{ inputs.mode }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Verify exact current main and its passing Quality Checks
@@ -27,6 +34,7 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == adpena/crafted && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$REVIEWED_SHA" == "$GITHUB_SHA" ]]
+          [[ "$CRAFTED_RELEASE_MODE" == check-setup || "$CRAFTED_RELEASE_MODE" == release ]]
           [[ "$(gh api repos/adpena/crafted/branches/main --jq .commit.sha)" == "$REVIEWED_SHA" ]]
           gh api "repos/adpena/crafted/actions/workflows/quality-checks.yml/runs?event=push&head_sha=$REVIEWED_SHA&branch=main&per_page=10" \
             --jq 'any(.workflow_runs[]; .event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")' | grep -qx true
@@ -39,6 +47,7 @@ jobs:
       contents: read
     env:
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      CRAFTED_RELEASE_MODE: ${{ inputs.mode }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CRAFTED_CLOUDFLARE_ACCOUNT_ID }}
       CRAFTED_BACKUP_BUCKET: ${{ vars.CRAFTED_BACKUP_BUCKET }}
       CRAFTED_BACKUP_AGE_RECIPIENT: ${{ vars.CRAFTED_BACKUP_AGE_RECIPIENT }}
