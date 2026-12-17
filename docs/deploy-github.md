@@ -1,20 +1,72 @@
-# Manual Crafted releases from GitHub
+# Crafted production releases from GitHub Actions
 
-This workflow only releases the existing Crafted Worker for adpena.com. It does not apply migrations, edit CMS content, change routing, or run on push, pull request, or schedule. It reuses the guarded backup and release commands in [deploy.md](deploy.md).
+This manually triggered workflow publishes the existing Crafted production
+Worker at https://adpena.com/. It does not provision services, run database
+migrations or deploy automatically. It accepts only a narrow set of reviewed
+presentation, résumé and release-guard paths compared with the fixed main
+baseline. Other code, dependencies, Worker configuration, binding or route
+changes, schema migrations and CMS operations need a different release plan.
 
-## Owner setup (not performed by this change)
+## One-time setup
 
-1. Create the **crafted-production** GitHub environment. Restrict it to **main** and disable bypass where available. For a second confirmation click, optionally list the owner as the required reviewer and allow self-review. Prevent self-review only if a separate reviewer is explicitly available and wanted. Manual dispatch and exact-SHA checks remain mandatory either way. Protect main with required reviews and Quality Checks. Keep every credential environment-scoped; never use repo-level or PR secrets for this job.
-2. Set environment variable **CRAFTED_CLOUDFLARE_ACCOUNT_ID** to the existing Crafted account ID. Add the environment secret **CRAFTED_CLOUDFLARE_RELEASE_TOKEN** expiring and restricted to that account, with [**Individual Workers → crafted → Editor**](https://developers.cloudflare.com/workers/authorization/workers/), **Workers KV Storage Write**, **D1 Write** and **Workers R2 Storage Metadata Read**. Individual Worker Editor is documented for the existing Worker's deployment-status, version, and deployment endpoints. Cloudflare's [static asset upload-session reference](https://developers.cloudflare.com/api/workers/assets/upload/methods/create-session/) still lists legacy account-wide permissions, so the asset upload leg remains live-untested. Start with the narrower token; if the service denies the asset call, stop and verify the exact requirement before considering any account-wide permission. [D1 Write is required to export](https://developers.cloudflare.com/api/d1/methods/export/), even though the workflow only reads and exports D1. Do not grant routes, DNS, billing, tail, Worker admin, or backup object write access. If a later native backup finds referenced CMS media or the metadata scope cannot read the lock, stop and check the exact denial. Do not bypass the backup or substitute a broad token.
-3. Create a dedicated R2 bucket in the same account and default jurisdiction, named in **CRAFTED_BACKUP_BUCKET**. Never use Crafted's media bucket. Leave r2.dev disabled, attach no custom domains, and do not bind the backup bucket to any Worker. Verify the [Cloudflare public-access settings](https://developers.cloudflare.com/r2/buckets/public-buckets/) and enable a [retention lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/) of at least 30 days for the entire bucket or the **crafted/** prefix. The runner checks that the r2.dev domain is disabled, no custom domains exist, and the lock is enabled before export and immediately before deploy.
-4. Create a separate [R2 Object Read & Write credential](https://developers.cloudflare.com/r2/api/tokens/) scoped only to that dedicated backup bucket. Store its S3 Access Key ID and Secret Access Key in environment secrets **CRAFTED_BACKUP_R2_ACCESS_KEY_ID** and **CRAFTED_BACKUP_R2_SECRET_ACCESS_KEY**. Set expiration/rotation according to the owner's policy. Do not grant Admin or access to the live media bucket. R2 S3 object read/write permits deletion; the retention lock protects recent backups even if this credential is compromised.
-5. Produce a recovery key using **age-keygen** on an owner-controlled trusted computer. Secure the private identity in two authorized recovery locations. Put only its **age1…** public recipient in environment variable **CRAFTED_BACKUP_AGE_RECIPIENT**. Before the first production run, test encrypting and recovering a synthetic backup with this exact recipient. Never give GitHub or chat the private identity. The runner verifies the recipient is accepted by age before exporting production data.
+1. In [Actions environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+   create `crafted-production`. Under deployment branches, choose selected
+   branches and allow only `main`. No additional reviewer is required.
+2. Set the environment variable `CRAFTED_CLOUDFLARE_ACCOUNT_ID` to the account
+   that owns the existing Crafted Worker, database and cache. Set the
+   environment secret `CRAFTED_CLOUDFLARE_RELEASE_TOKEN` directly in GitHub.
+   Do not paste it into chat, commit it, or expose it to pull requests.
+3. Use a Cloudflare account-owned token scoped to that account, with
+   [Individual Workers Editor](https://developers.cloudflare.com/workers/authorization/workers/)
+   for the existing `crafted` Worker, D1 Write (required for
+   [D1 export](https://developers.cloudflare.com/api/d1/methods/export/);
+   also accepts [bookmark reads](https://developers.cloudflare.com/api/d1/time-travel/methods/get-bookmark/)),
+   and Workers KV Storage Write (invalidates two existing cache keys).
+   Do not grant DNS, routes, tail, admin, or R2 data permissions. The
+   [static asset upload API](https://developers.cloudflare.com/api/workers/assets/upload/methods/create-session/)
+   does not explicitly list the individual Worker role; if publishing is
+   denied, record the failing operation and stop. Do not auto-broaden permissions
+   or retry with a more privileged token.
 
-R2 does not support [S3 bucket versioning](https://developers.cloudflare.com/r2/api/s3/api/). Here each release uses a unique SHA/run/attempt key, a [conditional upload](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) that cannot overwrite an existing object, retention locks, and conditional byte-for-byte encrypted readback. If recovery independence from the Cloudflare account is required, use a separately administered private versioned backup store with independent encryption keys and access controls; do not substitute a public GitHub artifact. No production DB, logs, manifests, or media are sent to GitHub artifacts. The private backup archive is encrypted to the owner's recipient before it leaves the runner.
+The workflow uses standard GitHub-hosted runners in a public repository,
+which [GitHub does not charge for](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+It requires no new product, external storage, R2 bucket, plan upgrade,
+payment setup, artifacts or cache. Existing Cloudflare usage limits and
+any existing account billing still apply. The existing MEDIA binding stays
+unchanged; releases with CMS media rows are refused rather than attempting
+an R2 read or treating those objects as recoverable from D1.
 
-## Release procedure
+## Check and release
 
-- Review the changes and PR checks, merge to protected main, then wait for **Quality Checks** to pass on that exact main commit.
-- In **Actions → Release Crafted portfolio → Run workflow**, select **main**, enter the full reviewed SHA, and leave the default **check-setup** for the first run. Setup check performs only read-only provider checks and a local synthetic encryption, then exits without database export, remote backup write, or deployment. After it passes and recovery is rehearsed, a deliberate second dispatch with **release** is required. Approve the protected environment only if you opted into that extra confirmation. The initial gate checks event, repository, current main, exact SHA and passing push CI without accessing the release secrets. Production runs share a concurrency group; do not run a native workstation deploy concurrently.
-- The release verifies target Worker, D1 and KV access; takes the existing verified and restore-tested backup; encrypts it locally; uploads it at **crafted/<SHA>/<run>-<attempt>.tar.gz.age**; and reads the same ETag back to compare bytes by SHA-256. Immediately before the native deploy, it checks main, backup evidence, bucket settings, and the single 100%-active Cloudflare deployment again. An active canary or traffic split stops the release. No gate can be bypassed by retrying against stale inputs.
-- Native ship and verify check public routes, the expected unpublished 404s, and downloaded artifact hashes. Verify the intended public change at https://adpena.com/. If publication may have been attempted, reconcile the live deployment before retrying. To recover, request the ciphertext from the designated bucket and decrypt only on an authorized recovery machine. Do not upload recovery files or raw release logs to GitHub or chat.
+- Merge review-approved code through the normal process and wait for
+  **Quality Checks** to pass for the exact resulting `main` SHA.
+- In Actions, choose **Release Crafted portfolio**, **Run workflow**, branch
+  **main**, and paste the full SHA. Leave the default **check-setup** the
+  first time. This checks read-only access, the production target, absence
+  of external media, and the D1 Time Travel recovery point. It does not
+  export the database, publish the Worker, or test write permissions.
+- Review the exact commit, confirm there are no simultaneous native releases
+  or CMS edits, then dispatch explicitly in **release** mode. The native
+  prepare command exports D1 into the transient runner, reconstructs and
+  checks the SQLite backup, and verifies CMS contents. The release guard
+  checks both the same historical Time Travel point and unchanged active
+  deployment again immediately before publication. The native ship command
+  and an independent public verification both have to pass.
+- If the run fails during or after publication, verify what's live before
+  retrying. Inspect Cloudflare's Worker deployment history and the site's
+  public URLs. A rollback of the previous Worker version is the first
+  recovery option for this presentation-only path.
+
+## Recovery limitations
+
+The local export is not a durable backup. It and detailed private logs
+are deleted with the runner; no production export, bookmark, or records
+are written to GitHub logs or artifacts. The log records only the UTC
+recovery timestamp and reviewed commit. Retrieve the bookmark for that
+timestamp in Cloudflare if needed. [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
+keeps 7 days on Workers Free and 30 days on existing Workers Paid plans at no
+additional charge. It does not cover media, KV, Worker secrets or an
+independent copy. A D1 restore is never automated: it overwrites existing
+data, can discard post-bookmark writes and must be separately authorized.
+Keep CMS editing paused during the native export; Cloudflare documents
+that a running export blocks other database requests.
