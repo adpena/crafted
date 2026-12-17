@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, existsSy
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { checkCiBeforeDeploy } from './portfolio-release-ci.mjs';
+import { checkCiBeforeDeploy, releaseStage } from './portfolio-release-ci.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = resolve(root, 'node_modules/.bin/wrangler');
@@ -78,7 +78,7 @@ export async function verifyLive(origin = 'https://adpena.com') {
   if (verifyPresentation) paths.push('/work/policy/hb2-support-staff-raises');
   for (const path of paths) {
     const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`${path}: HTTP ${response.status}`), {releaseHttpStatus: response.status});
     const body = path.endsWith('.pdf') ? Buffer.from(await response.arrayBuffer()) : await response.text();
     if (path.endsWith('.pdf')) {
       if (body.subarray(0, 5).toString() !== '%PDF-') throw new Error(`${path}: not a PDF`);
@@ -108,7 +108,7 @@ export async function verifyArtifacts(files, origin = 'https://adpena.com') {
   for (const [file, expected] of Object.entries(files)) {
     const path = file.replace(/^public/, '');
     const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new Error(`${path}: artifact HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`${path}: artifact HTTP ${response.status}`), {releaseHttpStatus: response.status});
     const actual = createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex');
     if (actual !== expected) throw new Error(`${path}: deployed artifact does not match the prepared release`);
     checked.push(path);
@@ -120,44 +120,54 @@ async function main() {
   if (command === 'prepare') {
     const stamp = new Date().toISOString().replaceAll(':', '-');
     const backupPath = resolve(root, 'backups', stamp);
-    run('python3', ['scripts/backup-site.py', '--output', backupPath], true);
-    const state = { preparedAt: new Date().toISOString(), commit: run('git', ['rev-parse', 'HEAD']).trim(), tree: run('git', ['rev-parse', 'HEAD^{tree}']).trim(),
-      cms: snapshot(), publicFiles: publicFiles(), backupPath,
-      backupSha256: hash(readFileSync(resolve(backupPath, 'manifest.json'), 'utf8')) };
-    const backupCms = snapshot((sql) => JSON.parse(run('python3', ['-c',
-      'import json,sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.row_factory=sqlite3.Row; print(json.dumps([dict(r) for r in d.execute(sys.argv[2])]))',
-      resolve(backupPath, 'restored.sqlite'), sql])));
-    if (hash(backupCms) !== hash(state.cms)) throw new Error('CMS content changed between backup and preparation; retry with editing paused.');
-    writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
-    console.log(`Prepared release at ${statePath}; CMS revisions and public artifacts are guarded.`);
+    await releaseStage('backup-export', () => run('python3', ['scripts/backup-site.py', '--output', backupPath], true));
+    await releaseStage('backup-validation', () => {
+      const state = { preparedAt: new Date().toISOString(), commit: run('git', ['rev-parse', 'HEAD']).trim(), tree: run('git', ['rev-parse', 'HEAD^{tree}']).trim(),
+        cms: snapshot(), publicFiles: publicFiles(), backupPath,
+        backupSha256: hash(readFileSync(resolve(backupPath, 'manifest.json'), 'utf8')) };
+      const backupCms = snapshot((sql) => JSON.parse(run('python3', ['-c',
+        'import json,sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.row_factory=sqlite3.Row; print(json.dumps([dict(r) for r in d.execute(sys.argv[2])]))',
+        resolve(backupPath, 'restored.sqlite'), sql])));
+      if (hash(backupCms) !== hash(state.cms)) throw new Error('CMS content changed between backup and preparation; retry with editing paused.');
+      writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+      console.log(`Prepared release at ${statePath}; CMS revisions and public artifacts are guarded.`);
+    });
   } else if (command === 'verify') {
-    const state = JSON.parse(readFileSync(statePath, 'utf8'));
-    checkPrepared(state);
-    const paths = await verifyLive(process.env.SITE_URL || 'https://adpena.com');
-    const artifacts = await verifyArtifacts(state.publicFiles, process.env.SITE_URL || 'https://adpena.com');
+    const state = await releaseStage('prepared-state', () => JSON.parse(readFileSync(statePath, 'utf8')));
+    await releaseStage('cms-verification', () => checkPrepared(state));
+    const paths = await releaseStage('site-verification', () => verifyLive(process.env.SITE_URL || 'https://adpena.com'));
+    const artifacts = await releaseStage('artifact-verification', () => verifyArtifacts(state.publicFiles, process.env.SITE_URL || 'https://adpena.com'));
     console.log(`Verified unchanged CMS/revisions/artifacts, ${paths.length} live URLs, and ${artifacts.length} deployed artifact hashes.`);
   } else if (command === 'ship') {
-    if (run('git', ['status', '--porcelain']).trim()) throw new Error('Commit the release before shipping.');
-    const state = JSON.parse(readFileSync(statePath, 'utf8'));
-    checkPrepared(state);
-    run('npm', ['run', 'typecheck'], true);
-    run('npm', ['test'], true);
-    run('npm', ['run', 'test:backup'], true);
-    run('npm', ['run', 'build'], true);
-    checkPrepared(state);
-    if (run('git', ['status', '--porcelain']).trim()) throw new Error('Checks changed the working tree; review and commit before shipping.');
+    await releaseStage('workspace', () => {
+      if (run('git', ['status', '--porcelain']).trim()) throw new Error('Commit the release before shipping.');
+    });
+    const state = await releaseStage('prepared-state', () => JSON.parse(readFileSync(statePath, 'utf8')));
+    await releaseStage('recovery-state', () => checkPrepared(state));
+    await releaseStage('typecheck', () => run('npm', ['run', 'typecheck'], true));
+    await releaseStage('unit-tests', () => run('npm', ['test'], true));
+    await releaseStage('backup-tests', () => run('npm', ['run', 'test:backup'], true));
+    await releaseStage('build', () => run('npm', ['run', 'build'], true));
+    await releaseStage('recovery-state', () => checkPrepared(state));
+    await releaseStage('workspace', () => {
+      if (run('git', ['status', '--porcelain']).trim()) throw new Error('Checks changed the working tree; review and commit before shipping.');
+    });
     await checkCiBeforeDeploy(state);
-    run(wrangler, ['deploy'], true);
-    for (const key of ['work-sections-v1', 'work-sections-v2']) run(wrangler, ['kv', 'key', 'delete', key, '--binding', 'CACHE', '--remote']);
-    checkPrepared(state);
-    const paths = await verifyLive();
-    const artifacts = await verifyArtifacts(state.publicFiles);
-    const deployment = run(wrangler, ['deployments', 'list', '--json']);
-    const receipt = { ...state, verifiedAt: new Date().toISOString(), checkedPaths: paths, checkedArtifacts: artifacts, deployments: JSON.parse(deployment) };
-    delete receipt.backupPath;
-    const receiptPath = resolve(privateDir, 'published.json');
-    writeFileSync(receiptPath, JSON.stringify(receipt, null, 2) + '\n');
-    console.log(`Published and verified. Release receipt: ${receiptPath}`);
+    await releaseStage('worker-publish', () => run(wrangler, ['deploy'], true));
+    await releaseStage('cache-invalidation', () => {
+      for (const key of ['work-sections-v1', 'work-sections-v2']) run(wrangler, ['kv', 'key', 'delete', key, '--binding', 'CACHE', '--remote']);
+    });
+    await releaseStage('cms-verification', () => checkPrepared(state));
+    const paths = await releaseStage('site-verification', () => verifyLive());
+    const artifacts = await releaseStage('artifact-verification', () => verifyArtifacts(state.publicFiles));
+    await releaseStage('deployment-receipt', () => {
+      const deployment = run(wrangler, ['deployments', 'list', '--json']);
+      const receipt = { ...state, verifiedAt: new Date().toISOString(), checkedPaths: paths, checkedArtifacts: artifacts, deployments: JSON.parse(deployment) };
+      delete receipt.backupPath;
+      const receiptPath = resolve(privateDir, 'published.json');
+      writeFileSync(receiptPath, JSON.stringify(receipt, null, 2) + '\n');
+      console.log(`Published and verified. Release receipt: ${receiptPath}`);
+    });
   } else throw new Error('Usage: node scripts/portfolio-release.mjs prepare|verify|ship');
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
