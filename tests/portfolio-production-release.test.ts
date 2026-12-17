@@ -1,7 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import { verifyLive } from '../scripts/portfolio-release.mjs';
-import { readFileSync } from 'node:fs';
-import { assertDispatch, assertConfig, assertPresentationChanges, assertNoMedia, parseBookmark, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { classifyWrangler, assertDispatch, assertConfig, assertPresentationChanges, assertNoMedia, parseBookmark, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
 
 const sha = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
@@ -69,6 +72,7 @@ it('keeps automatic deployment events and GitHub production artifacts out of the
     .toEqual(['  workflow_dispatch:']);
   expect(workflow).toContain('cancel-in-progress: false');
   expect(workflow).toContain('default: check-setup');
+  expect(workflow).toContain('package-manager-cache: false');
   const wrapper = readFileSync('scripts/portfolio-release-ci.sh','utf8');
   expect(wrapper.indexOf('== check-setup')).toBeLessThan(wrapper.indexOf('npm run release:prepare'));
   expect(readFileSync('scripts/portfolio-release-ci.mjs','utf8')).toContain("env.CRAFTED_RELEASE_MODE !== 'release'");
@@ -105,5 +109,90 @@ it('checks presented legislative work only on the explicit release path', async 
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  }
+});
+
+it('only classifies verified Wrangler provider signatures', () => {
+  const header = '✘ [ERROR] A request to the Cloudflare API (/accounts/private/worker) failed.\n\n';
+  const notes = (code: number) => '  a private provider detail [code: ' + code + ']\n';
+  expect(classifyWrangler(header + notes(9106))).toBe(9106);
+  expect(classifyWrangler(header + notes(10000))).toBe(10000);
+  expect(classifyWrangler(header + notes(10023))).toBe(10023);
+  expect(classifyWrangler(notes(10023))).toBeUndefined();
+  expect(classifyWrangler(header + notes(10023) + notes(10000))).toBeUndefined();
+  expect(classifyWrangler(header + notes(424242))).toBeUndefined();
+});
+
+it('reports safe native diagnostics at the real shell entrypoint and discards private output', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crafted-diagnostic-test-'));
+  const bin = join(root, 'bin');
+  const runner = join(root, 'runner');
+  const scripts = join(root, 'scripts');
+  const wranglerBin = join(root, 'node_modules', '.bin');
+  const marker = 'do-not-print-synthetic-secret-or-database-row';
+  try {
+    for (const directory of [bin, runner, scripts, wranglerBin]) mkdirSync(directory, {recursive: true});
+    for (const name of ['portfolio-release-ci.sh','portfolio-release-ci.mjs','portfolio-release.mjs']) {
+      copyFileSync(join('scripts',name), join(scripts,name));
+    }
+    const stub = (path: string, body: string) => {
+      writeFileSync(path, '#!/usr/bin/env bash\nset -eu\n' + body + '\n');
+      chmodSync(path, 0o700);
+    };
+    stub(join(wranglerBin,'wrangler'), 'printf "private %s\\n" "$PRIVATE_MARKER"');
+    stub(join(bin,'node'), `
+case "$2" in
+  validate|target) exit 0;;
+  deployment) echo fea88876-a5b8-4c90-85a6-aaaaaaaaaaaa; exit 0;;
+  bookmark) echo 00000001-00000002-00004e2f-0a83ea2fceebc654de0640c422be4653; exit 0;;
+  backup-directory) printf '%s/backups/dummy\\n' "$PWD"; exit 0;;
+esac
+exec "$REAL_NODE" "$@"
+`);
+    stub(join(bin,'git'), 'printf " M %s\\n" "$PRIVATE_MARKER"');
+    stub(join(bin,'npm'), `
+if [[ "$*" == 'run release:prepare' ]]; then
+  mkdir -p .portfolio-release backups/dummy
+  printf '{"tree":"fixture","commit":"%s","backupSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}\\n' "$REVIEWED_SHA" >.portfolio-release/prepared.json
+elif [[ "$*" == 'run ship' ]]; then
+  printf 'private: %s\\n' "$PRIVATE_MARKER" >&2
+  case "$TEST_CASE" in
+    malformed)
+      printf '{"stage":"%s","reason":"%s"}\\n' "$PRIVATE_MARKER" "$PRIVATE_MARKER" >"$CRAFTED_DIAGNOSTIC_DIR/failure.json"
+      exit 4;;
+    http)
+      exec "$REAL_NODE" --input-type=module -e "
+        import { releaseStage } from './scripts/portfolio-release-ci.mjs';
+        await releaseStage('worker-publish', () => {throw Object.assign(new Error(process.env.PRIVATE_MARKER),
+          {status: 12, releaseHttpStatus: 403, releaseProviderCode: 10023});});";;
+    *) exec "$REAL_NODE" scripts/portfolio-release.mjs ship;;
+  esac
+else
+  exit 5
+fi
+`);
+    const run = (testCase: string, mode = 'release') => spawnSync('bash', ['scripts/portfolio-release-ci.sh'], {
+      cwd: root, encoding: 'utf8', env: {...process.env, GITHUB_ACTIONS: 'true', CRAFTED_RELEASE_MODE: mode,
+        RUNNER_TEMP: runner, PATH: bin + ':' + process.env.PATH, REAL_NODE: process.execPath,
+        TEST_CASE: testCase, REVIEWED_SHA: sha, PRIVATE_MARKER: marker, CLOUDFLARE_API_TOKEN: marker},
+    });
+    for (const [mode, expected, status] of [
+      ['workspace', 'stage=workspace reason=WORKTREE_NOT_CLEAN exit=1 publication=not-attempted', 1],
+      ['malformed', 'stage=ship-entrypoint reason=COMMAND_FAILED exit=4', 4],
+      ['http', 'stage=worker-publish reason=CLOUDFLARE_ACCESS_DENIED exit=1 command-exit=12 http=403 provider-code=10023 publication=may-have-started', 1],
+    ] as const) {
+      const job = run(mode);
+      expect(job.status).toBe(status);
+      expect(job.stderr).toContain(expected);
+      expect(job.stdout + job.stderr).not.toContain(marker);
+      expect(job.stdout + job.stderr).not.toContain(root);
+      expect(readdirSync(runner)).toEqual([]);
+    }
+    const setup = run('http', 'check-setup');
+    expect(setup.status).toBe(0);
+    expect(setup.stdout).toContain('No export, storage upload, or deployment');
+    expect(setup.stdout + setup.stderr).not.toContain(marker);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
   }
 });
