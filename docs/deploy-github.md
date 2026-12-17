@@ -53,7 +53,7 @@ an R2 read or treating those objects as recoverable from D1.
   deployment again immediately before publication. The native ship command
   and an independent public verification both have to pass.
 - If the run fails, the public job log gives an allowlisted stage, reason,
-  process exit and, when available, HTTP status. It never prints command
+  process exit and, when available, HTTP status or a recognized Cloudflare code. It never prints command
   output, provider error text, database rows, or private file paths. A
   `publication=may-have-started` notice means to verify what's live before
   retrying. Inspect Cloudflare's Worker deployment history and the site's
