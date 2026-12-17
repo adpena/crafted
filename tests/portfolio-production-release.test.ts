@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirS
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assertDispatch, assertConfig, assertPresentationChanges, assertNoMedia, parseBookmark, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
+import { classifyWrangler, assertDispatch, assertConfig, assertPresentationChanges, assertNoMedia, parseBookmark, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
 
 const sha = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
@@ -112,6 +112,17 @@ it('checks presented legislative work only on the explicit release path', async 
   }
 });
 
+it('only classifies verified Wrangler provider signatures', () => {
+  const header = '✘ [ERROR] A request to the Cloudflare API (/accounts/private/worker) failed.\n\n';
+  const notes = (code: number) => '  a private provider detail [code: ' + code + ']\n';
+  expect(classifyWrangler(header + notes(9106))).toBe(9106);
+  expect(classifyWrangler(header + notes(10000))).toBe(10000);
+  expect(classifyWrangler(header + notes(10023))).toBe(10023);
+  expect(classifyWrangler(notes(10023))).toBeUndefined();
+  expect(classifyWrangler(header + notes(10023) + notes(10000))).toBeUndefined();
+  expect(classifyWrangler(header + notes(424242))).toBeUndefined();
+});
+
 it('reports safe native diagnostics at the real shell entrypoint and discards private output', () => {
   const root = mkdtempSync(join(tmpdir(), 'crafted-diagnostic-test-'));
   const bin = join(root, 'bin');
@@ -153,7 +164,7 @@ elif [[ "$*" == 'run ship' ]]; then
       exec "$REAL_NODE" --input-type=module -e "
         import { releaseStage } from './scripts/portfolio-release-ci.mjs';
         await releaseStage('worker-publish', () => {throw Object.assign(new Error(process.env.PRIVATE_MARKER),
-          {status: 12, releaseHttpStatus: 403});});";;
+          {status: 12, releaseHttpStatus: 403, releaseProviderCode: 10023});});";;
     *) exec "$REAL_NODE" scripts/portfolio-release.mjs ship;;
   esac
 else
@@ -168,7 +179,7 @@ fi
     for (const [mode, expected, status] of [
       ['workspace', 'stage=workspace reason=WORKTREE_NOT_CLEAN exit=1 publication=not-attempted', 1],
       ['malformed', 'stage=ship-entrypoint reason=COMMAND_FAILED exit=4', 4],
-      ['http', 'stage=worker-publish reason=WRANGLER_DEPLOY_FAILED exit=1 command-exit=12 http=403 publication=may-have-started', 1],
+      ['http', 'stage=worker-publish reason=CLOUDFLARE_ACCESS_DENIED exit=1 command-exit=12 http=403 provider-code=10023 publication=may-have-started', 1],
     ] as const) {
       const job = run(mode);
       expect(job.status).toBe(status);
