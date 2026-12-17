@@ -94,19 +94,21 @@ const checkScope = () => {
   }
 };
 
-async function bookmark(env, timestamp) {
+async function d1Get(env, path = '', timestamp) {
   assertConfig(env);
   if (!env.CLOUDFLARE_API_TOKEN) throw new Error('Scoped release credential is missing.');
   const target = new URL('https://api.cloudflare.com/client/v4/accounts/' + env.CLOUDFLARE_ACCOUNT_ID +
-    '/d1/database/' + d1 + '/time_travel/bookmark');
+    '/d1/database/' + d1 + path);
   if (timestamp) target.searchParams.set('timestamp', timestamp);
   const response = await fetch(target, {
     headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN },
     redirect: 'error', signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error('Cloudflare did not confirm the D1 recovery point.');
-  return parseBookmark(await response.json());
+  if (!response.ok) throw new Error('Cloudflare did not confirm the D1 target or recovery point.');
+  return response.json();
 }
+
+const bookmark = async (env, timestamp) => parseBookmark(await d1Get(env, '/time_travel/bookmark', timestamp));
 
 export async function checkCiBeforeDeploy(state, env = process.env) {
   if (env.GITHUB_ACTIONS !== 'true') return;
@@ -123,8 +125,9 @@ async function main(command, env) {
     checkMain(env);
     checkScope();
   } else if (command === 'target') {
-    const info = JSON.parse(run(resolve(root, 'node_modules/.bin/wrangler'), ['d1', 'info', 'crafted', '--json']));
-    if (info.uuid !== d1) throw new Error('Wrong D1 target.');
+    const info = await d1Get(env);
+    if (info.success !== true || info.result?.uuid !== d1 || info.result?.name !== 'crafted' ||
+        info.result?.version !== 'production') throw new Error('Wrong D1 target or unsupported backend.');
     const query = JSON.parse(run(resolve(root, 'node_modules/.bin/wrangler'),
       ['d1', 'execute', 'crafted', '--remote', '--command', 'SELECT COUNT(*) AS n FROM media', '--json']));
     if (query.length !== 1 || query[0].success !== true || query[0].results?.length !== 1) {
