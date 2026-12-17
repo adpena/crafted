@@ -46,15 +46,13 @@ export function assertStoredBackup(put, get, ciphertextSha, downloadedSha) {
   }
 }
 
-export function deploymentIdentity(list) {
-  if (!Array.isArray(list) || !idPattern.test(list[0]?.id ?? '')) {
-    throw new Error('Cannot establish the current Crafted deployment.');
+export function deploymentIdentity(active) {
+  if (!idPattern.test(active?.id ?? '') || !Number.isFinite(Date.parse(active.created_on)) ||
+      !Array.isArray(active.versions) || active.versions.length !== 1 ||
+      !idPattern.test(active.versions[0]?.version_id ?? '') || active.versions[0].percentage !== 100) {
+    throw new Error('Cannot establish a single 100% active Crafted deployment.');
   }
-  const dates = list.map(item => Date.parse(item.created_on));
-  if (!dates.every(Number.isFinite) || dates.some((date, i) => i > 0 && date >= dates[0])) {
-    throw new Error('Cloudflare deployment order is ambiguous.');
-  }
-  return list[0].id;
+  return active.id;
 }
 
 export function assertReceipt(receipt, state, env, predecessor, archiveSha) {
@@ -74,7 +72,7 @@ const run = (file, args) => execFileSync(file, args, {
 });
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const currentDeployment = () => deploymentIdentity(JSON.parse(run(
-  resolve(root, 'node_modules/.bin/wrangler'), ['deployments', 'list', '--json']
+  resolve(root, 'node_modules/.bin/wrangler'), ['deployments', 'status', '--json']
 )));
 const checkMain = (env) => assertDispatch(env, run('git', ['rev-parse', 'HEAD']).trim(),
   run('git', ['ls-remote', '--exit-code', 'https://github.com/adpena/crafted.git', 'refs/heads/main']).trim().split(/\s+/)[0]);

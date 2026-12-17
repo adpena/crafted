@@ -55,10 +55,12 @@ it('stops on competing deployments and stale backup receipts', () => {
   expect(() => assertReceipt(receipt,state,env,id.replace('a','b'),digest)).toThrow();
   for (const invalid of [{recipient:'different'}, {manifestSha:'different'}, {gitTree:'different'}, {key:'different'}])
     expect(() => assertReceipt({...receipt,...invalid},state,env,id,digest)).toThrow();
-  expect(deploymentIdentity([{id,created_on:'2026-12-17T12:00:00Z'}])).toBe(id);
+  const active = {id, created_on:'2026-12-17T12:00:00Z',
+    versions:[{version_id:id.replace('a','b'),percentage:100}]};
+  expect(deploymentIdentity(active)).toBe(id);
   expect(() => deploymentIdentity([])).toThrow();
-  expect(() => deploymentIdentity([{id,created_on:'2026-12-17T12:00:00Z'},
-    {id:id.replace('a','b'),created_on:'2026-12-17T12:00:01Z'}])).toThrow();
+  expect(() => deploymentIdentity({...active,versions:[{...active.versions[0],percentage:50}]})).toThrow();
+  expect(() => deploymentIdentity({...active,versions:[...active.versions,...active.versions]})).toThrow();
 });
 
 it('keeps automatic deployment events and GitHub production artifacts out of the release path', () => {
