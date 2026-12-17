@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { basename, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -18,6 +18,66 @@ const allowedPaths = new Set([
   'public/resumes/Alejandro_Pena_Resume.pdf', 'tests/resume-data.test.ts',
   'e2e/tests/portfolio.spec.ts',
 ]);
+
+const stages = new Map(Object.entries({
+  'backup-export': 'BACKUP_EXPORT_FAILED',
+  'backup-validation': 'BACKUP_RESTORE_OR_SNAPSHOT_INVALID',
+  'prepared-state': 'PREPARED_STATE_UNAVAILABLE',
+  'workspace': 'WORKTREE_NOT_CLEAN',
+  'recovery-state': 'BACKUP_OR_CMS_STATE_CHANGED',
+  'typecheck': 'TYPECHECK_FAILED',
+  'unit-tests': 'UNIT_TESTS_FAILED',
+  'backup-tests': 'BACKUP_TESTS_FAILED',
+  'build': 'BUILD_FAILED',
+  'guarded-main': 'MAIN_OR_SCOPE_CHANGED',
+  'guarded-receipt': 'RECOVERY_RECEIPT_INVALID',
+  'guarded-predecessor': 'ACTIVE_DEPLOYMENT_LOOKUP_FAILED',
+  'guarded-bookmark': 'RECOVERY_BOOKMARK_LOOKUP_FAILED',
+  'guarded-recovery': 'DEPLOYMENT_OR_RECOVERY_CHANGED',
+  'worker-publish': 'WRANGLER_DEPLOY_FAILED',
+  'cache-invalidation': 'CACHE_INVALIDATION_FAILED',
+  'cms-verification': 'POST_DEPLOY_CMS_STATE_CHANGED',
+  'site-verification': 'LIVE_SITE_VERIFICATION_FAILED',
+  'artifact-verification': 'LIVE_ARTIFACT_VERIFICATION_FAILED',
+  'deployment-receipt': 'DEPLOYMENT_RECEIPT_FAILED',
+  'd1-target': 'D1_TARGET_CHECK_FAILED',
+  'bookmark-preflight': 'RECOVERY_BOOKMARK_LOOKUP_FAILED',
+  'deployment-preflight': 'ACTIVE_DEPLOYMENT_LOOKUP_FAILED',
+}));
+const publishStages = new Set(['worker-publish', 'cache-invalidation', 'cms-verification', 'site-verification',
+  'artifact-verification', 'deployment-receipt']);
+const validExit = value => Number.isInteger(value) && value >= 1 && value <= 255;
+const validHttp = value => Number.isInteger(value) && value >= 400 && value <= 599;
+const reported = new WeakSet();
+
+export async function releaseStage(stage, operation, env = process.env) {
+  if (!stages.has(stage)) throw new Error('Unknown release diagnostic stage.');
+  try {
+    return await operation();
+  } catch (error) {
+    if (env.GITHUB_ACTIONS === 'true' && env.CRAFTED_DIAGNOSTIC_DIR &&
+        !(error && typeof error === 'object' && reported.has(error))) {
+      const diagnostic = {stage, reason: stages.get(stage),
+        ...(validExit(error?.status) ? {exit: error.status} : {}),
+        ...(validHttp(error?.releaseHttpStatus) ? {http: error.releaseHttpStatus} : {})};
+      try {
+        writeFileSync(join(env.CRAFTED_DIAGNOSTIC_DIR, 'failure.json'), JSON.stringify(diagnostic),
+          {mode: 0o600, flag: 'wx'});
+      } catch { /* Keep the original error; the wrapper has a fixed fallback. */ }
+      if (error && typeof error === 'object') reported.add(error);
+    }
+    throw error;
+  }
+}
+
+export function formatDiagnostic(value, workflowExit) {
+  if (!value || !stages.has(value.stage) || value.reason !== stages.get(value.stage)) return null;
+  const detail = validExit(value.exit) ? ' command-exit=' + value.exit : '';
+  const http = validHttp(value.http) ? ' http=' + value.http : '';
+  return 'Crafted release failed: stage=' + value.stage + ' reason=' + stages.get(value.stage) +
+    ' exit=' + (validExit(workflowExit) ? workflowExit : 1) + detail + http +
+    ' publication=' + (publishStages.has(value.stage) ? 'may-have-started' : 'not-attempted') + '.';
+}
 
 export function assertDispatch(env, head, main) {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
@@ -105,7 +165,8 @@ async function d1Get(env, path = '', timestamp) {
     headers: { Authorization: 'Bearer ' + env.CLOUDFLARE_API_TOKEN },
     redirect: 'error', signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error('Cloudflare did not confirm the D1 target or recovery point.');
+  if (!response.ok) throw Object.assign(new Error('Cloudflare did not confirm the D1 target or recovery point.'),
+    {releaseHttpStatus: response.status});
   return response.json();
 }
 
@@ -114,10 +175,11 @@ const bookmark = async (env, timestamp) => parseBookmark(await d1Get(env, '/time
 export async function checkCiBeforeDeploy(state, env = process.env) {
   if (env.GITHUB_ACTIONS !== 'true') return;
   if (env.CRAFTED_RELEASE_MODE !== 'release') throw new Error('Setup check cannot publish.');
-  checkMain(env);
-  checkScope();
-  const receipt = readJson(resolve(root, '.portfolio-release/ci-backup.json'));
-  assertReceipt(receipt, state, env, currentDeployment(), await bookmark(env, receipt.recoveryTime));
+  await releaseStage('guarded-main', () => { checkMain(env); checkScope(); }, env);
+  const receipt = await releaseStage('guarded-receipt', () => readJson(resolve(root, '.portfolio-release/ci-backup.json')), env);
+  const predecessor = await releaseStage('guarded-predecessor', currentDeployment, env);
+  const historical = await releaseStage('guarded-bookmark', () => bookmark(env, receipt.recoveryTime), env);
+  await releaseStage('guarded-recovery', () => assertReceipt(receipt, state, env, predecessor, historical), env);
 }
 
 async function main(command, env) {
@@ -125,22 +187,30 @@ async function main(command, env) {
     assertConfig(env);
     checkMain(env);
     checkScope();
+  } else if (command === 'diagnostic') {
+    const serialized = readFileSync(join(env.CRAFTED_DIAGNOSTIC_DIR, 'failure.json'), 'utf8');
+    if (serialized.length > 500) throw new Error('Invalid diagnostic.');
+    const publicLine = formatDiagnostic(JSON.parse(serialized), Number(process.argv[3]));
+    if (!publicLine) throw new Error('Invalid diagnostic.');
+    console.log(publicLine);
   } else if (command === 'target') {
-    const info = await d1Get(env);
-    if (info.success !== true || info.result?.uuid !== d1 || info.result?.name !== 'crafted' ||
-        info.result?.version !== 'production') throw new Error('Wrong D1 target or unsupported backend.');
-    const query = JSON.parse(run(resolve(root, 'node_modules/.bin/wrangler'),
-      ['d1', 'execute', 'crafted', '--remote', '--command', 'SELECT COUNT(*) AS n FROM media', '--json']));
-    if (query.length !== 1 || query[0].success !== true || query[0].results?.length !== 1) {
-      throw new Error('Could not check for external media.');
-    }
-    assertNoMedia(query[0].results[0].n);
+    await releaseStage('d1-target', async () => {
+      const info = await d1Get(env);
+      if (info.success !== true || info.result?.uuid !== d1 || info.result?.name !== 'crafted' ||
+          info.result?.version !== 'production') throw new Error('Wrong D1 target or unsupported backend.');
+      const query = JSON.parse(run(resolve(root, 'node_modules/.bin/wrangler'),
+        ['d1', 'execute', 'crafted', '--remote', '--command', 'SELECT COUNT(*) AS n FROM media', '--json']));
+      if (query.length !== 1 || query[0].success !== true || query[0].results?.length !== 1) {
+        throw new Error('Could not check for external media.');
+      }
+      assertNoMedia(query[0].results[0].n);
+    }, env);
   } else if (command === 'bookmark') {
     const timestamp = process.argv[3];
     if (timestamp && !Number.isFinite(Date.parse(timestamp))) throw new Error('Invalid recovery time.');
-    console.log(await bookmark(env, timestamp));
+    console.log(await releaseStage('bookmark-preflight', () => bookmark(env, timestamp), env));
   } else if (command === 'deployment') {
-    console.log(currentDeployment());
+    console.log(await releaseStage('deployment-preflight', currentDeployment, env));
   } else if (command === 'backup-directory') {
     const state = readJson(resolve(root, '.portfolio-release/prepared.json'));
     const directory = resolve(state.backupPath);
