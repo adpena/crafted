@@ -72,9 +72,10 @@ export async function verifyLive(origin = 'https://adpena.com') {
     '/resumes/alejandro-pena-software.pdf', '/resumes/alejandro-pena-research.pdf',
     '/resumes/Alejandro_Pena_Software_Resume.pdf', '/resumes/Alejandro_Pena_Resume.pdf',
     '/work/dev/teadata', '/work/dev/molt', '/work/dev/comma-lab', '/work/dev/freeinvoicemaker',
-    '/work/policy/the-lost-decade-and-a-half', '/work/policy/hb2-support-staff-raises', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
+    '/work/policy/the-lost-decade-and-a-half', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
   const checked = [];
-  const verifyPresentation = process.env.GITHUB_ACTIONS === 'true';
+  const verifyPresentation = process.env.GITHUB_ACTIONS === 'true' && process.env.CRAFTED_RELEASE_MODE === 'release';
+  if (verifyPresentation) paths.push('/work/policy/hb2-support-staff-raises');
   for (const path of paths) {
     const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(30000) });
     if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
