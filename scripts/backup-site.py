@@ -151,6 +151,8 @@ def main():
         if restored_violations != source_violations:
             raise RuntimeError('Restoration changed foreign key violations')
         media = db.execute('SELECT id,storage_key,size FROM media ORDER BY id').fetchall()
+        if media and os.environ.get('CRAFTED_RELEASE_NO_EXTERNAL_MEDIA') == '1':
+            raise RuntimeError('Included recovery cannot cover external media; no R2 read attempted')
         media_dir = directory / 'media'
         media_dir.mkdir()
         for media_id, key, size in media:
