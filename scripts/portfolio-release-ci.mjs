@@ -24,7 +24,7 @@ const stages = new Map(Object.entries({
   'backup-validation': 'BACKUP_RESTORE_OR_SNAPSHOT_INVALID',
   'prepared-state': 'PREPARED_STATE_UNAVAILABLE',
   'workspace': 'WORKTREE_NOT_CLEAN',
-  'recovery-state': 'BACKUP_OR_CMS_STATE_CHANGED',
+  'recovery-state': 'PREPARED_STATE_MISMATCH',
   'typecheck': 'TYPECHECK_FAILED',
   'unit-tests': 'UNIT_TESTS_FAILED',
   'backup-tests': 'BACKUP_TESTS_FAILED',
@@ -36,7 +36,7 @@ const stages = new Map(Object.entries({
   'guarded-recovery': 'DEPLOYMENT_OR_RECOVERY_CHANGED',
   'worker-publish': 'WRANGLER_DEPLOY_FAILED',
   'cache-invalidation': 'CACHE_INVALIDATION_FAILED',
-  'cms-verification': 'POST_DEPLOY_CMS_STATE_CHANGED',
+  'cms-verification': 'POST_DEPLOY_PREPARED_STATE_MISMATCH',
   'site-verification': 'LIVE_SITE_VERIFICATION_FAILED',
   'artifact-verification': 'LIVE_ARTIFACT_VERIFICATION_FAILED',
   'deployment-receipt': 'DEPLOYMENT_RECEIPT_FAILED',
@@ -48,6 +48,21 @@ const publishStages = new Set(['worker-publish', 'cache-invalidation', 'cms-veri
   'artifact-verification', 'deployment-receipt']);
 const validExit = value => Number.isInteger(value) && value >= 1 && value <= 255;
 const validHttp = value => Number.isInteger(value) && value >= 400 && value <= 599;
+// The pinned Wrangler classifies 9106/10000 as authentication errors.
+const providerReasons = new Map([
+  [9106, 'CLOUDFLARE_AUTHENTICATION_FAILED'],
+  [10000, 'CLOUDFLARE_AUTHENTICATION_FAILED'],
+  [10023, 'CLOUDFLARE_ACCESS_DENIED'],
+]);
+export function classifyWrangler(stderr) {
+  if (typeof stderr !== 'string' || stderr.length > 256 * 1024) return undefined;
+  const output = stderr.replace(/\x1b\[[0-9;]*m/g, '');
+  if (!/^\s*✘ \[ERROR\] A request to the Cloudflare API \(\/accounts\/[^\r\n]*\) failed\.[ \t]*\r?$/m.test(output)) return undefined;
+  // Only accept unique, known codes from a complete indented Wrangler API note.
+  const codes = [...output.matchAll(/^[ \t]+[^\r\n]* \[code: (\d{4,6})\][ \t]*\r?$/gm)].map(match => Number(match[1]));
+  const unique = [...new Set(codes)];
+  return unique.length === 1 && providerReasons.has(unique[0]) ? unique[0] : undefined;
+}
 const reported = new WeakSet();
 
 export async function releaseStage(stage, operation, env = process.env) {
@@ -58,6 +73,7 @@ export async function releaseStage(stage, operation, env = process.env) {
     if (env.GITHUB_ACTIONS === 'true' && env.CRAFTED_DIAGNOSTIC_DIR &&
         !(error && typeof error === 'object' && reported.has(error))) {
       const diagnostic = {stage, reason: stages.get(stage),
+        ...(stage === 'worker-publish' && providerReasons.has(error?.releaseProviderCode) ? {provider: error.releaseProviderCode} : {}),
         ...(validExit(error?.status) ? {exit: error.status} : {}),
         ...(validHttp(error?.releaseHttpStatus) ? {http: error.releaseHttpStatus} : {})};
       try {
@@ -74,8 +90,10 @@ export function formatDiagnostic(value, workflowExit) {
   if (!value || !stages.has(value.stage) || value.reason !== stages.get(value.stage)) return null;
   const detail = validExit(value.exit) ? ' command-exit=' + value.exit : '';
   const http = validHttp(value.http) ? ' http=' + value.http : '';
-  return 'Crafted release failed: stage=' + value.stage + ' reason=' + stages.get(value.stage) +
-    ' exit=' + (validExit(workflowExit) ? workflowExit : 1) + detail + http +
+  const provider = value.stage === 'worker-publish' && providerReasons.has(value.provider) ? value.provider : undefined;
+  const reason = provider === undefined ? stages.get(value.stage) : providerReasons.get(provider);
+  return 'Crafted release failed: stage=' + value.stage + ' reason=' + reason +
+    ' exit=' + (validExit(workflowExit) ? workflowExit : 1) + detail + http + (provider === undefined ? '' : ' provider-code=' + provider) +
     ' publication=' + (publishStages.has(value.stage) ? 'may-have-started' : 'not-attempted') + '.';
 }
 
