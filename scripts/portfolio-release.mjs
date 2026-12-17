@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, existsSy
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { checkCiBeforeDeploy, releaseStage } from './portfolio-release-ci.mjs';
+import { checkCiBeforeDeploy, classifyWrangler, releaseStage } from './portfolio-release-ci.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = resolve(root, 'node_modules/.bin/wrangler');
@@ -153,7 +153,15 @@ async function main() {
       if (run('git', ['status', '--porcelain']).trim()) throw new Error('Checks changed the working tree; review and commit before shipping.');
     });
     await checkCiBeforeDeploy(state);
-    await releaseStage('worker-publish', () => run(wrangler, ['deploy'], true));
+    await releaseStage('worker-publish', () => {
+      if (!process.env.CRAFTED_DIAGNOSTIC_DIR) return run(wrangler, ['deploy'], true);
+      try {
+        return run(wrangler, ['deploy']);
+      } catch (error) {
+        error.releaseProviderCode = classifyWrangler(error.stderr);
+        throw error;
+      }
+    });
     await releaseStage('cache-invalidation', () => {
       for (const key of ['work-sections-v1', 'work-sections-v2']) run(wrangler, ['kv', 'key', 'delete', key, '--binding', 'CACHE', '--remote']);
     });
