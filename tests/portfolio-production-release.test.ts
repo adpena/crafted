@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { verifyLive } from '../scripts/portfolio-release.mjs';
 import { readFileSync } from 'node:fs';
 import { assertDispatch, assertConfig, assertPresentationChanges, assertNoMedia, parseBookmark, assertReceipt, deploymentIdentity } from '../scripts/portfolio-release-ci.mjs';
 
@@ -78,4 +79,31 @@ it('keeps automatic deployment events and GitHub production artifacts out of the
   const native = readFileSync('scripts/portfolio-release.mjs','utf8');
   expect(native).toContain('await checkCiBeforeDeploy(state);');
   expect(native.indexOf('await checkCiBeforeDeploy(state);')).toBeLessThan(native.indexOf("run(wrangler, ['deploy']"));
+});
+
+it('checks presented legislative work only on the explicit release path', async () => {
+  vi.stubEnv('GITHUB_ACTIONS', 'true');
+  vi.stubEnv('CRAFTED_RELEASE_MODE', 'release');
+  const home = 'Selected work CharterCostTracker Legislative &amp; policy work /resume ' +
+    '/work/policy/the-lost-decade-and-a-half /work/policy/hb2-support-staff-raises';
+  const html = (badPath?: string) => async (url: URL) => {
+    if (/working-but-uncovered|building-action-network-on-cloudflare/.test(url.pathname)) {
+      return new Response('Not found', {status: 404});
+    }
+    if (url.pathname === badPath) return new Response('Selected work CharterCostTracker');
+    if (url.pathname === '/') return new Response(home);
+    if (url.pathname === '/resume') return new Response('RedAppl VAN eligible for raises');
+    return new Response(url.pathname.endsWith('.pdf') ? '%PDF-1.7' : 'full-stack engineer');
+  };
+  try {
+    vi.stubGlobal('fetch', html());
+    await expect(verifyLive('http://localhost')).resolves.toContain('/work/policy/hb2-support-staff-raises');
+    vi.stubGlobal('fetch', html('/'));
+    await expect(verifyLive('http://localhost')).rejects.toThrow('missing the reviewed legislative');
+    vi.stubGlobal('fetch', html('/resume'));
+    await expect(verifyLive('http://localhost')).rejects.toThrow('résumé is stale');
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
