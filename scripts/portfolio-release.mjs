@@ -72,8 +72,9 @@ export async function verifyLive(origin = 'https://adpena.com') {
     '/resumes/alejandro-pena-software.pdf', '/resumes/alejandro-pena-research.pdf',
     '/resumes/Alejandro_Pena_Software_Resume.pdf', '/resumes/Alejandro_Pena_Resume.pdf',
     '/work/dev/teadata', '/work/dev/molt', '/work/dev/comma-lab', '/work/dev/freeinvoicemaker',
-    '/work/policy/the-lost-decade-and-a-half', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
+    '/work/policy/the-lost-decade-and-a-half', '/work/policy/hb2-support-staff-raises', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
   const checked = [];
+  const verifyPresentation = process.env.GITHUB_ACTIONS === 'true';
   for (const path of paths) {
     const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(30000) });
     if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
@@ -83,6 +84,13 @@ export async function verifyLive(origin = 'https://adpena.com') {
     } else {
       if (excludedPaths.some((excludedPath) => body.includes(excludedPath))) throw new Error(`${path}: excluded project exposed`);
       if (path === '/' && (!body.includes('Selected work') || !body.includes('CharterCostTracker'))) throw new Error('Homepage is stale or incomplete');
+      if (verifyPresentation && path === '/' && !['Legislative &amp; policy work', '/resume', '/work/policy/the-lost-decade-and-a-half',
+        '/work/policy/hb2-support-staff-raises'].every(value => body.includes(value))) {
+        throw new Error('Homepage is missing the reviewed legislative and policy work.');
+      }
+      if (verifyPresentation && path === '/resume' && !['RedAppl', 'VAN', 'eligible for raises'].every(value => body.includes(value))) {
+        throw new Error('The legislative résumé is stale or incomplete.');
+      }
       if (path === '/about' && !body.includes('full-stack engineer')) throw new Error('About content is missing');
     }
     checked.push(path);
