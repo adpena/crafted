@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, existsSy
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { checkCiBeforeDeploy } from './portfolio-release-ci.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = resolve(root, 'node_modules/.bin/wrangler');
@@ -136,6 +137,7 @@ async function main() {
     run('npm', ['run', 'build'], true);
     checkPrepared(state);
     if (run('git', ['status', '--porcelain']).trim()) throw new Error('Checks changed the working tree; review and commit before shipping.');
+    await checkCiBeforeDeploy(state);
     run(wrangler, ['deploy'], true);
     for (const key of ['work-sections-v1', 'work-sections-v2']) run(wrangler, ['kv', 'key', 'delete', key, '--binding', 'CACHE', '--remote']);
     checkPrepared(state);
