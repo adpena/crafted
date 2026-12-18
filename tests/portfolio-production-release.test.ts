@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { verifyLive } from '../scripts/portfolio-release.mjs';
+import { localCheckEnvironment, verifyLive } from '../scripts/portfolio-release.mjs';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -85,7 +85,7 @@ it('keeps automatic deployment events and GitHub production artifacts out of the
   expect(native.indexOf('await checkCiBeforeDeploy(state);')).toBeLessThan(native.indexOf("run(wrangler, ['deploy']"));
 });
 
-it('checks presented legislative work only on the explicit release path', async () => {
+it('selects strict live verification explicitly, not through ambient unit-test settings', async () => {
   vi.stubEnv('GITHUB_ACTIONS', 'true');
   vi.stubEnv('CRAFTED_RELEASE_MODE', 'release');
   const home = 'Selected work CharterCostTracker Legislative &amp; policy work /resume ' +
@@ -100,16 +100,30 @@ it('checks presented legislative work only on the explicit release path', async 
     return new Response(url.pathname.endsWith('.pdf') ? '%PDF-1.7' : 'full-stack engineer');
   };
   try {
-    vi.stubGlobal('fetch', html());
-    await expect(verifyLive('http://localhost')).resolves.toContain('/work/policy/hb2-support-staff-raises');
     vi.stubGlobal('fetch', html('/'));
-    await expect(verifyLive('http://localhost')).rejects.toThrow('missing the reviewed legislative');
+    await expect(verifyLive('http://localhost')).resolves.not.toContain('/work/policy/hb2-support-staff-raises');
+    const verifyRelease = () => verifyLive('http://localhost', { verifyPresentation: true });
+    vi.stubGlobal('fetch', html());
+    await expect(verifyRelease()).resolves.toContain('/work/policy/hb2-support-staff-raises');
+    vi.stubGlobal('fetch', html('/'));
+    await expect(verifyRelease()).rejects.toThrow('missing the reviewed legislative');
     vi.stubGlobal('fetch', html('/resume'));
-    await expect(verifyLive('http://localhost')).rejects.toThrow('résumé is stale');
+    await expect(verifyRelease()).rejects.toThrow('résumé is stale');
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
+});
+
+it('gives local checks only local toolchain settings, not release or provider credentials', () => {
+  const toolchain = {PATH: '/fixture/bin', HOME: '/fixture/home', CI: 'true', TMPDIR: '/fixture/tmp',
+    ASTRO_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false'};
+  const dispatch = {...env, ...toolchain, CRAFTED_DIAGNOSTIC_DIR: '/fixture/private',
+    CRAFTED_RELEASE_NO_EXTERNAL_MEDIA: '1', CLOUDFLARE_API_TOKEN: 'synthetic-secret',
+    CF_API_TOKEN: 'synthetic-alias', GH_TOKEN: 'synthetic-github-secret', AWS_SECRET_ACCESS_KEY: 'synthetic-aws-secret'};
+  expect(localCheckEnvironment(dispatch)).toEqual(toolchain);
+  expect(dispatch.CRAFTED_RELEASE_MODE).toBe('release');
+  expect(dispatch.CLOUDFLARE_API_TOKEN).toBe('synthetic-secret');
 });
 
 it('only classifies verified Wrangler provider signatures', () => {

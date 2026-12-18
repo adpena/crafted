@@ -21,9 +21,19 @@ export function canonical(value) {
   return value;
 }
 export const hash = (value) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(canonical(value))).digest('hex');
-function run(file, args, inherit = false) {
-  return execFileSync(file, args, { cwd: root, encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe', maxBuffer: 64 * 1024 * 1024 });
+function run(file, args, inherit = false, env = process.env) {
+  return execFileSync(file, args, { cwd: root, env, encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe', maxBuffer: 64 * 1024 * 1024 });
 }
+// Typecheck, tests, and build need the local toolchain, not deployment
+// credentials or instructions. Keep the guarded parent environment intact.
+const localCheckKeys = ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP',
+  'LANG', 'LC_ALL', 'TZ', 'TERM', 'CI', 'NO_COLOR', 'FORCE_COLOR',
+  'ASTRO_TELEMETRY_DISABLED', 'WRANGLER_SEND_METRICS'];
+export function localCheckEnvironment(env = process.env) {
+  return Object.fromEntries(localCheckKeys.filter(key => typeof env[key] === 'string').map(key => [key, env[key]]));
+}
+const runLocalCheck = (...args) => run('npm', args, true, localCheckEnvironment());
+const reviewedPresentation = () => process.env.GITHUB_ACTIONS === 'true' && process.env.CRAFTED_RELEASE_MODE === 'release';
 function query(sql) {
   const result = JSON.parse(run(wrangler, ['d1', 'execute', 'crafted', '--remote', '--command', sql, '--json']));
   if (!result.length || result.some((r) => !r.success)) throw new Error('D1 read failed');
@@ -67,14 +77,13 @@ function checkPrepared(state) {
   if (hash(state.publicFiles) !== hash(publicFiles())) throw new Error('Public artifacts changed since prepare. Prepare again.');
   if (state.tree !== run('git', ['rev-parse', 'HEAD^{tree}']).trim()) throw new Error('Git tree changed since prepare. Prepare again.');
 }
-export async function verifyLive(origin = 'https://adpena.com') {
+export async function verifyLive(origin = 'https://adpena.com', { verifyPresentation = false } = {}) {
   const paths = ['/', '/?focus=software', '/?focus=research', '/?focus=writing', '/action-pages', '/about', '/contact', '/resume', '/resume/software', '/resume/research', '/sitemap.xml', '/sitemap-writing.xml', '/rss.xml',
     '/resumes/alejandro-pena-software.pdf', '/resumes/alejandro-pena-research.pdf',
     '/resumes/Alejandro_Pena_Software_Resume.pdf', '/resumes/Alejandro_Pena_Resume.pdf',
     '/work/dev/teadata', '/work/dev/molt', '/work/dev/comma-lab', '/work/dev/freeinvoicemaker',
     '/work/policy/the-lost-decade-and-a-half', '/work/policy/fiscal-impact-of-charter-school-expansion', '/work/policy/facing-facts'];
   const checked = [];
-  const verifyPresentation = process.env.GITHUB_ACTIONS === 'true' && process.env.CRAFTED_RELEASE_MODE === 'release';
   if (verifyPresentation) paths.push('/work/policy/hb2-support-staff-raises');
   for (const path of paths) {
     const response = await fetch(new URL(path, origin), { signal: AbortSignal.timeout(30000) });
@@ -135,7 +144,7 @@ async function main() {
   } else if (command === 'verify') {
     const state = await releaseStage('prepared-state', () => JSON.parse(readFileSync(statePath, 'utf8')));
     await releaseStage('cms-verification', () => checkPrepared(state));
-    const paths = await releaseStage('site-verification', () => verifyLive(process.env.SITE_URL || 'https://adpena.com'));
+    const paths = await releaseStage('site-verification', () => verifyLive(process.env.SITE_URL || 'https://adpena.com', { verifyPresentation: reviewedPresentation() }));
     const artifacts = await releaseStage('artifact-verification', () => verifyArtifacts(state.publicFiles, process.env.SITE_URL || 'https://adpena.com'));
     console.log(`Verified unchanged CMS/revisions/artifacts, ${paths.length} live URLs, and ${artifacts.length} deployed artifact hashes.`);
   } else if (command === 'ship') {
@@ -144,10 +153,10 @@ async function main() {
     });
     const state = await releaseStage('prepared-state', () => JSON.parse(readFileSync(statePath, 'utf8')));
     await releaseStage('recovery-state', () => checkPrepared(state));
-    await releaseStage('typecheck', () => run('npm', ['run', 'typecheck'], true));
-    await releaseStage('unit-tests', () => run('npm', ['test'], true));
-    await releaseStage('backup-tests', () => run('npm', ['run', 'test:backup'], true));
-    await releaseStage('build', () => run('npm', ['run', 'build'], true));
+    await releaseStage('typecheck', () => runLocalCheck('run', 'typecheck'));
+    await releaseStage('unit-tests', () => runLocalCheck('test'));
+    await releaseStage('backup-tests', () => runLocalCheck('run', 'test:backup'));
+    await releaseStage('build', () => runLocalCheck('run', 'build'));
     await releaseStage('recovery-state', () => checkPrepared(state));
     await releaseStage('workspace', () => {
       if (run('git', ['status', '--porcelain']).trim()) throw new Error('Checks changed the working tree; review and commit before shipping.');
@@ -166,7 +175,7 @@ async function main() {
       for (const key of ['work-sections-v1', 'work-sections-v2']) run(wrangler, ['kv', 'key', 'delete', key, '--binding', 'CACHE', '--remote']);
     });
     await releaseStage('cms-verification', () => checkPrepared(state));
-    const paths = await releaseStage('site-verification', () => verifyLive());
+    const paths = await releaseStage('site-verification', () => verifyLive(undefined, { verifyPresentation: reviewedPresentation() }));
     const artifacts = await releaseStage('artifact-verification', () => verifyArtifacts(state.publicFiles));
     await releaseStage('deployment-receipt', () => {
       const deployment = run(wrangler, ['deployments', 'list', '--json']);
