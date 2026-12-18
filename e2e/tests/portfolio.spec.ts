@@ -37,6 +37,7 @@ test('legislative work is visible before the software and research collections',
 
 test('filters survive links, reloads, and browser history', async ({ page }) => {
   await page.goto('/?focus=research#work');
+  await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'auto');
   await expect(page.locator('.work-index')).toHaveAttribute('data-filter', 'research');
   await expect(page.locator('.work-index [data-collection="policy"]')).toBeVisible();
   await expect(page.locator('.work-index [data-collection="dev"]')).toHaveCount(0);

@@ -92,6 +92,12 @@ html {
 	scrollbar-color: var(--color-border) transparent;
 }
 
+/* Open work-index deep links immediately. WebKit can keep the document
+   moving during the first filter activation when this jump is animated. */
+html:has(.all-work:target) {
+	scroll-behavior: auto;
+}
+
 /* Suppress Safari's blue tap highlight on all interactive elements */
 a, button, input, textarea, select {
 	-webkit-tap-highlight-color: transparent;
